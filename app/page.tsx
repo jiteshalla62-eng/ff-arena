@@ -226,6 +226,7 @@ export default function Home() {
           <a href="#matches">Tournaments</a>
           <a href="#register">Register</a>
           <a href="#account">My account</a>
+<a href="/community">Community Hub</a>
         </div>
 
         <span className="live">● REGISTRATION LIVE</span>

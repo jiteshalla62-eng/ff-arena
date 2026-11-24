@@ -155,6 +155,14 @@ export default function Home() {
       setNotice('Enter your player name, UID and tournament.');
       return;
     }
+    // Free-entry matches only. Existing scanner route is unchanged.
+    const freeMatch = tournaments.find(t => t.id === selected);
+    if (freeMatch && freeMatch.entry_fee !== null && Number(freeMatch.entry_fee) === 0) {
+      sessionStorage.setItem('bv-free-slot-draft', JSON.stringify({match: selected, user: user.id, name: name.trim(), uid: uid.trim(), team: team.trim()}));
+      router.push('/free-slots');
+      return;
+    }
+
 
     setLoading(true);
     setNotice('');

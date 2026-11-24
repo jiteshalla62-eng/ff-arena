@@ -285,6 +285,7 @@ export default function Admin() {
           HOST CONTROL PANEL
         </span>
 
+        <a href="/free-slots?host=1">FREE SLOT LIST ↗</a>
         <a href="/">VIEW WEBSITE ↗</a>
       </nav>
 

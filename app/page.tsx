@@ -30,6 +30,7 @@ export default function Home() {
   const [user, setUser] = useState<any>(null);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [mine, setMine] = useState<Registration[]>([]);
+  const [freeEntries, setFreeEntries] = useState<{tournament_id:string; status:string; slot_number:number|null}[]>([]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -67,8 +68,12 @@ export default function Home() {
         .order('created_at', { ascending: false });
 
       setMine((r || []) as any);
+      const {data:freeRows,error:freeError}=await s.from('bv_free_tournament_slots').select('tournament_id,status,slot_number').eq('player_id',u.id);
+      if(freeError) throw freeError;
+      setFreeEntries(freeRows||[]);
     } else {
       setMine([]);
+      setFreeEntries([]);
     }
   }
 
@@ -85,7 +90,13 @@ export default function Home() {
       }, 0);
     });
 
-    return () => subscription.unsubscribe();
+    const poll = setInterval(async () => {
+      const {data:{user:u}}=await s.auth.getUser();
+      if(!u){setFreeEntries([]);return;}
+      const {data,error}=await s.from('bv_free_tournament_slots').select('tournament_id,status,slot_number').eq('player_id',u.id);
+      if(!error)setFreeEntries(data||[]);
+    },5000);
+    return () => {subscription.unsubscribe();clearInterval(poll);};
   }, []);
 
   async function auth(kind: 'signup' | 'signin') {
@@ -158,8 +169,15 @@ export default function Home() {
     // Free-entry matches only. Existing scanner route is unchanged.
     const freeMatch = tournaments.find(t => t.id === selected);
     if (freeMatch && freeMatch.entry_fee !== null && Number(freeMatch.entry_fee) === 0) {
-      sessionStorage.setItem('bv-free-slot-draft', JSON.stringify({match: selected, user: user.id, name: name.trim(), uid: uid.trim(), team: team.trim()}));
-      router.push('/free-slots');
+      setLoading(true);setNotice('');
+      try {
+        const {error}=await db().rpc('bv_request_free_slot',{p_match:selected,p_name:name.trim(),p_uid:uid.trim(),p_team:team.trim()});
+        if(error)throw error;
+        await refresh();
+        setNotice('Free registration submitted. Wait for host approval.');
+        document.getElementById('account')?.scrollIntoView({behavior:'smooth'});
+      } catch(e:any){setNotice(e.message||'Free registration failed');}
+      finally {setLoading(false);}
       return;
     }
 
@@ -213,6 +231,7 @@ export default function Home() {
 
       setUser(null);
       setMine([]);
+      setFreeEntries([]);
       setNotice('You have been signed out.');
       router.push('/');
     } catch (e: any) {
@@ -512,6 +531,11 @@ export default function Home() {
                   MY REGISTRATIONS
                 </h3>
 
+                {freeEntries.map(e=> <div className="reg-row" key={'free-'+e.tournament_id}><div>
+                  <span>{tournaments.find(t=>t.id===e.tournament_id)?.title||'Free tournament'}</span>
+                  <p className="hint">Free entry · {e.status==='pending'?'Waiting for host approval':e.status}</p>
+                  {e.status==='approved' && (e.slot_number!==null?<b>YOUR SLOT: {e.slot_number}</b>:<button className="cta full" onClick={()=>router.push('/free-slots?match='+encodeURIComponent(e.tournament_id))}>BOOK YOUR SLOT</button>)}
+                </div></div>)}
                 {mine.length ? (
                   mine.map(r => (
                     <div
@@ -556,7 +580,7 @@ export default function Home() {
                   ))
                 ) : (
                   <p className="muted">
-                    Your registrations will appear here.
+                    {freeEntries.length ? '' : 'Your registrations will appear here.'}
                   </p>
                 )}
               </>

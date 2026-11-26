@@ -8,6 +8,14 @@ export default function PaymentInfoPage() {
   const router = useRouter();
 
   const [seconds, setSeconds] = useState(300);
+  const [practiceSeconds, setPracticeSeconds] = useState(300);
+  useEffect(() => {
+  const timer = setInterval(() => {
+    setPracticeSeconds(s => Math.max(0, s - 1));
+  }, 1000);
+
+  return () => clearInterval(timer);
+}, []);
   const [confirmed, setConfirmed] = useState(false);
   const [upiId, setUpiId] = useState('');
   const [upiName, setUpiName] = useState('');
@@ -213,6 +221,23 @@ export default function PaymentInfoPage() {
           }}
         >
           <h3>REGISTRATION DETAILS</h3>
+          <div style={{ textAlign: 'center', margin: '20px 0' }}>
+  <h3>PRACTICE TIMER</h3>
+
+  <h1>
+    {String(Math.floor(practiceSeconds / 60)).padStart(2, '0')}:
+    {String(practiceSeconds % 60).padStart(2, '0')}
+  </h1>
+
+  {practiceSeconds === 0 && (
+    <button
+      className="cta full"
+      onClick={() => setPracticeSeconds(300)}
+    >
+      RESET TIMER
+    </button>
+  )}
+</div>
 
           <div
             style={{

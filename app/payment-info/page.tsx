@@ -8,14 +8,7 @@ export default function PaymentInfoPage() {
   const router = useRouter();
 
   const [seconds, setSeconds] = useState(300);
-  const [practiceSeconds, setPracticeSeconds] = useState(300);
-  useEffect(() => {
-  const timer = setInterval(() => {
-    setPracticeSeconds(s => Math.max(0, s - 1));
-  }, 1000);
-
-  return () => clearInterval(timer);
-}, []);
+  const [showSessionInstructions, setShowSessionInstructions] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [upiId, setUpiId] = useState('');
   const [upiName, setUpiName] = useState('');
@@ -221,23 +214,6 @@ export default function PaymentInfoPage() {
           }}
         >
           <h3>REGISTRATION DETAILS</h3>
-          <div style={{ textAlign: 'center', margin: '20px 0' }}>
-  <h3>PRACTICE TIMER</h3>
-
-  <h1>
-    {String(Math.floor(practiceSeconds / 60)).padStart(2, '0')}:
-    {String(practiceSeconds % 60).padStart(2, '0')}
-  </h1>
-
-  {practiceSeconds === 0 && (
-    <button
-      className="cta full"
-      onClick={() => setPracticeSeconds(300)}
-    >
-      RESET TIMER
-    </button>
-  )}
-</div>
 
           <div
             style={{
@@ -410,16 +386,35 @@ export default function PaymentInfoPage() {
               {seconds === 0 &&
                 !confirmed &&
                 deadline > 0 && (
-                  <p
-                    style={{
-                      color: '#ff5555',
-                      textAlign: 'center',
-                      marginTop: 12,
-                    }}
-                  >
-                    Registration time expired.
-                    Please contact the host.
-                  </p>
+                  <>
+                    <p
+                      style={{
+                        color: '#ff5555',
+                        textAlign: 'center',
+                        marginTop: 12,
+                      }}
+                    >
+                      Registration time expired.
+                    </p>
+                    <button
+                      type="button"
+                      className="cta full"
+                      aria-expanded={showSessionInstructions}
+                      aria-controls="new-session-instructions"
+                      onClick={() => setShowSessionInstructions(value => !value)}
+                    >
+                      REQUEST NEW SESSION
+                    </button>
+                    <p
+                      id="new-session-instructions"
+                      className="hint"
+                      style={{ marginTop: 12 }}
+                      hidden={!showSessionInstructions}
+                    >
+                      Contact the tournament host and share your registration ID
+                      ({registrationId}) to request a new session.
+                    </p>
+                  </>
                 )}
             </>
           )}

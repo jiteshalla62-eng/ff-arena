@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
+const SESSION_SECONDS = 5 * 60;
+
 export default function PaymentInfoPage() {
   const router = useRouter();
 
-  const [seconds, setSeconds] = useState(300);
-  const [showSessionInstructions, setShowSessionInstructions] = useState(false);
+  const [seconds, setSeconds] = useState(SESSION_SECONDS);
   const [confirmed, setConfirmed] = useState(false);
   const [upiId, setUpiId] = useState('');
   const [upiName, setUpiName] = useState('');
@@ -84,7 +85,7 @@ export default function PaymentInfoPage() {
 
         const expiresAt =
           new Date(data.created_at).getTime() +
-          5 * 60 * 1000;
+          SESSION_SECONDS * 1000;
 
         setDeadline(expiresAt);
 
@@ -122,6 +123,12 @@ export default function PaymentInfoPage() {
 
     return () => clearInterval(timer);
   }, [deadline, confirmed]);
+
+  function restartSession() {
+    setDeadline(Date.now() + SESSION_SECONDS * 1000);
+    setSeconds(SESSION_SECONDS);
+    setError('');
+  }
 
   async function handleSubmit() {
     setError('');
@@ -399,21 +406,10 @@ export default function PaymentInfoPage() {
                     <button
                       type="button"
                       className="cta full"
-                      aria-expanded={showSessionInstructions}
-                      aria-controls="new-session-instructions"
-                      onClick={() => setShowSessionInstructions(value => !value)}
+                      onClick={restartSession}
                     >
                       REQUEST NEW SESSION
                     </button>
-                    <p
-                      id="new-session-instructions"
-                      className="hint"
-                      style={{ marginTop: 12 }}
-                      hidden={!showSessionInstructions}
-                    >
-                      Contact the tournament host and share your registration ID
-                      ({registrationId}) to request a new session.
-                    </p>
                   </>
                 )}
             </>

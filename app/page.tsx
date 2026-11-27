@@ -22,6 +22,7 @@ type Registration = {
   status: string;
   tournament_id: string;
   tournaments?: { title: string } | null;
+    slot_number?: number | null;
 };
 
 export default function Home() {
@@ -63,7 +64,7 @@ export default function Home() {
     if (u) {
       const { data: r } = await s
         .from('registrations')
-        .select('id,status,tournament_id,tournaments(title)')
+        .select('id,status,tournament_id,slot_number,tournaments(title)')
         .eq('player_id', u.id)
         .order('created_at', { ascending: false });
 
@@ -575,6 +576,22 @@ export default function Home() {
                             Waiting for host verification.
                           </p>
                         )}
+                     {r.status === 'approved' &&
+  Number(tournaments.find(t => t.id === r.tournament_id)?.entry_fee ?? 0) > 0 && (
+    r.slot_number != null
+      ? <b>YOUR SLOT: {r.slot_number}</b>
+      : <button
+          className="cta full"
+          style={{ marginTop: 10 }}
+          onClick={() =>
+            router.push(
+              '/free-slots?match=' + encodeURIComponent(r.tournament_id) + '&paid=1'
+            )
+          }
+        >
+          BOOK YOUR SLOT
+        </button>
+  )} 
                       </div>
                     </div>
                   ))

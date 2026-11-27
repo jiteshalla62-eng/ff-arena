@@ -29,6 +29,7 @@ type R = {
   payment_submitted_at: string | null;
   tournament_id: string;
   tournaments?: { title: string } | null;
+  slot_number?: number | null;
 };
 
 export default function Admin() {
@@ -463,6 +464,7 @@ export default function Admin() {
                 >
                   {r.status.replace(/_/g, ' ')}
                 </span>
+                {r.status === 'approved' && <p className="muted">{r.slot_number != null ? 'Slot: ' + r.slot_number : 'No slot booked yet'}</p>}
 
                 <div
                   style={{

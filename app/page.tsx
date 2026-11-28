@@ -1,8 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import type { User } from '@supabase/supabase-js';
+import { coinLabel, confirmFreeJoin, freeSlotUrl, walletBalance, type MatchCounts } from '@/lib/bv-coins';
 import { supabase } from '@/lib/supabase';
+import BvWallet from './components/bv-wallet';
+import VerseExperience from './verse-effects/experience';
+import type { GuidanceTarget } from './verse-effects/guidance';
 
 type Tournament = {
   id: string;
@@ -14,6 +19,8 @@ type Tournament = {
   starts_at: string;
   slots_total: number;
   slots_filled: number;
+  bv_coin_cost: number;
+  bv_cancelled_at: string | null;
   description: string | null;
 };
 
@@ -22,16 +29,21 @@ type Registration = {
   status: string;
   tournament_id: string;
   tournaments?: { title: string } | null;
-    slot_number?: number | null;
+  slot_number?: number | null;
 };
+
+type FreeEntry = { tournament_id: string; status: string; slot_number: number | null };
 
 export default function Home() {
   const router = useRouter();
 
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [mine, setMine] = useState<Registration[]>([]);
-  const [freeEntries, setFreeEntries] = useState<{tournament_id:string; status:string; slot_number:number|null}[]>([]);
+  const [freeEntries, setFreeEntries] = useState<FreeEntry[]>([]);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [freeCounts, setFreeCounts] = useState<MatchCounts[]>([]);
+  const refreshVersion = useRef(0);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -41,40 +53,66 @@ export default function Home() {
   const [mode, setMode] = useState('Squad');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [freeNotice, setFreeNotice] = useState('');
 
   const db = supabase;
+  const selectedFree = tournaments.find(t => t.id === selected && t.entry_fee === 0);
+  const selectedEntry = freeEntries.find(e => e.tournament_id === selectedFree?.id);
+  const selectedCounts = freeCounts.find(c => c.match_id === selectedFree?.id);
+  const needsCoins = selectedFree && balance !== null && balance < selectedFree.bv_coin_cost;
+  const freeJoinClosed = selectedFree && (
+    !!selectedFree.bv_cancelled_at ||
+    new Date(selectedFree.starts_at).getTime() <= Date.now() ||
+    (selectedCounts?.registered ?? 0) >= selectedFree.slots_total
+  );
+  const waitingForSlot = freeEntries.find(entry => entry.status === 'approved' && entry.slot_number === null && tournaments.some(t =>
+    t.id === entry.tournament_id && !t.bv_cancelled_at && new Date(t.starts_at).getTime() > Date.now()));
+  const availableFree = tournaments.find(t => t.entry_fee === 0 && !t.bv_cancelled_at && new Date(t.starts_at).getTime() > Date.now() &&
+    (balance === null || balance >= t.bv_coin_cost) && (freeCounts.find(c => c.match_id === t.id)?.registered ?? 0) < t.slots_total &&
+    !freeEntries.some(entry => entry.tournament_id === t.id && (entry.status === 'approved' || entry.status === 'rejected')));
+  let guidance: GuidanceTarget | null = null;
+  if (!user) guidance = 'google';
+  else if (waitingForSlot) guidance = 'slot';
+  else if (selected || !freeEntries.some(entry => entry.slot_number !== null && entry.status === 'approved')) {
+    if (!name.trim() || !uid.trim()) guidance = 'details';
+    else if (selectedFree && !needsCoins && !freeJoinClosed && selectedEntry?.status !== 'approved' && selectedEntry?.status !== 'rejected') guidance = 'join';
+    else if (availableFree) guidance = 'free-match';
+  }
 
   async function refresh() {
     const s = db();
+    const version = ++refreshVersion.current;
 
     const {
       data: { user: u },
     } = await s.auth.getUser();
 
+    const [matches, counts] = await Promise.all([
+      s.from('tournaments').select('*').eq('is_published', true).order('starts_at'),
+      s.rpc('bv_match_counts', { p_source: 'tournament' }),
+    ]);
+    if (version !== refreshVersion.current) return;
+    if (matches.error) throw matches.error;
     setUser(u);
-
-    const { data } = await s
-      .from('tournaments')
-      .select('*')
-      .eq('is_published', true)
-      .order('starts_at');
-
-    setTournaments((data || []) as Tournament[]);
+    setTournaments(matches.data as Tournament[]);
+    if (!counts.error) setFreeCounts(counts.data as MatchCounts[]);
 
     if (u) {
-      const { data: r } = await s
-        .from('registrations')
-        .select('id,status,tournament_id,slot_number,tournaments(title)')
-        .eq('player_id', u.id)
-        .order('created_at', { ascending: false });
-
-      setMine((r || []) as any);
-      const {data:freeRows,error:freeError}=await s.from('bv_free_tournament_slots').select('tournament_id,status,slot_number').eq('player_id',u.id);
-      if(freeError) throw freeError;
-      setFreeEntries(freeRows||[]);
+      const [paid, free, coins] = await Promise.all([
+        s.from('registrations').select('*,tournaments(title)').eq('player_id', u.id).order('created_at', { ascending: false }),
+        s.from('bv_free_tournament_slots').select('tournament_id,status,slot_number').eq('player_id', u.id),
+        walletBalance(s, u.id).catch(() => null),
+      ]);
+      if (version !== refreshVersion.current) return;
+      setMine((paid.data || []).map(({ id, status, tournament_id, tournaments, slot_number }) => ({
+        id, status, tournament_id, tournaments: Array.isArray(tournaments) ? tournaments[0] : tournaments, slot_number,
+      })));
+      setFreeEntries(free.data || []);
+      setBalance(coins);
     } else {
       setMine([]);
       setFreeEntries([]);
+      setBalance(null);
     }
   }
 
@@ -91,13 +129,10 @@ export default function Home() {
       }, 0);
     });
 
-    const poll = setInterval(async () => {
-      const {data:{user:u}}=await s.auth.getUser();
-      if(!u){setFreeEntries([]);return;}
-      const {data,error}=await s.from('bv_free_tournament_slots').select('tournament_id,status,slot_number').eq('player_id',u.id);
-      if(!error)setFreeEntries(data||[]);
-    },5000);
-    return () => {subscription.unsubscribe();clearInterval(poll);};
+    const poll = setInterval(() => {
+      if (!document.hidden) void refresh().catch(() => {});
+    }, 8000);
+    return () => { subscription.unsubscribe(); clearInterval(poll); refreshVersion.current++; };
   }, []);
 
   async function auth(kind: 'signup' | 'signin') {
@@ -158,27 +193,40 @@ export default function Home() {
   }
 
   async function register() {
+    const showMessage = selectedFree ? setFreeNotice : setNotice;
     if (!user) {
-      setNotice('Create an account or log in first.');
+      showMessage('Create an account or log in first.');
       return;
     }
 
     if (!selected || !name.trim() || !uid.trim()) {
-      setNotice('Enter your player name, UID and tournament.');
+      showMessage('Enter your player name, UID and tournament.');
       return;
     }
-    // Free-entry matches only. Existing scanner route is unchanged.
-    const freeMatch = tournaments.find(t => t.id === selected);
-    if (freeMatch && freeMatch.entry_fee !== null && Number(freeMatch.entry_fee) === 0) {
-      setLoading(true);setNotice('');
+    if (selectedFree) {
+      if (needsCoins) {
+        setFreeNotice(`You need ${coinLabel(selectedFree.bv_coin_cost)} to join this tournament.`);
+        return;
+      }
+      setLoading(true);
+      setFreeNotice('');
       try {
-        const {error}=await db().rpc('bv_request_free_slot',{p_match:selected,p_name:name.trim(),p_uid:uid.trim(),p_team:team.trim()});
-        if(error)throw error;
-        await refresh();
-        setNotice('Free registration submitted. Wait for host approval.');
-        document.getElementById('account')?.scrollIntoView({behavior:'smooth'});
-      } catch(e:any){setNotice(e.message||'Free registration failed');}
-      finally {setLoading(false);}
+        const result = await confirmFreeJoin({
+          source: 'tournament', match: selected, cost: selectedFree.bv_coin_cost, name, uid, team,
+        });
+        refreshVersion.current++;
+        setBalance(result.balance);
+        setFreeEntries(entries => [
+          ...entries.filter(entry => entry.tournament_id !== selected),
+          { tournament_id: selected, status: 'approved', slot_number: result.slot_number },
+        ]);
+        setFreeNotice('You’re registered. Select your slot to claim a seat.');
+      } catch (e: any) {
+        setFreeNotice(e.message || 'Could not join the tournament.');
+      } finally {
+        setLoading(false);
+      }
+      void refresh().catch(() => {});
       return;
     }
 
@@ -231,8 +279,11 @@ export default function Home() {
       if (error) throw error;
 
       setUser(null);
+      refreshVersion.current++;
       setMine([]);
       setFreeEntries([]);
+      setBalance(null);
+      setFreeNotice('');
       setNotice('You have been signed out.');
       router.push('/');
     } catch (e: any) {
@@ -241,8 +292,8 @@ export default function Home() {
   }
 
   return (
-    <main>
-      <nav className="nav">
+    <main data-verse-home>
+      <nav className="nav bv-home-nav">
         <a className="brand" href="#top">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <img src="/battleverse-icon.svg" alt="" width={32} height={32} />
@@ -253,11 +304,14 @@ export default function Home() {
         <div className="navlinks">
           <a href="#matches">Tournaments</a>
           <a href="#register">Register</a>
-          <a href="#account">My account</a>
-<a href="/community">Community Hub</a>
         </div>
 
-        <span className="live">● REGISTRATION LIVE</span>
+        <div className="bv-nav-actions">
+          <a href="/community">Community Hub</a>
+          <a className="bv-coin-pill" href={user ? '#wallet' : '#account'}>
+            {user && balance !== null ? coinLabel(balance) : 'Player account'}
+          </a>
+        </div>
       </nav>
 
       <section className="hero" id="top">
@@ -300,19 +354,8 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="hero-art" style={{ minWidth: 0 }}>
-          <img
-            src="/battleverse-logo.png"
-            alt="BATTLE_VERSE Free Fire Tournaments gaming artwork"
-            style={{
-              display: 'block',
-              width: '100%',
-              height: 'auto',
-              borderRadius: 16,
-              border: '1px solid #38bdf855',
-              boxShadow: '0 0 40px #2563eb55',
-            }}
-          />
+        <div className="hero-art hero-art--verse">
+          <VerseExperience target={guidance} />
         </div>
       </section>
 
@@ -339,7 +382,7 @@ export default function Home() {
               <article className="match" key={t.id}>
                 <div className="match-top">
                   <span className="tag">{t.mode}</span>
-                  <span className="open">● OPEN</span>
+                  {t.bv_cancelled_at ? <span className="bv-occupied">CANCELLED</span> : <span className="open">● OPEN</span>}
                 </div>
 
                 <h3>{t.title}</h3>
@@ -354,7 +397,7 @@ export default function Home() {
                 <div className="match-numbers">
                   <div>
                     <small>ENTRY</small>
-                    <b>₹{t.entry_fee}</b>
+                    <b>{t.entry_fee === 0 ? coinLabel(t.bv_coin_cost ?? 0) : `₹${t.entry_fee}`}</b>
                   </div>
 
                   <div>
@@ -367,16 +410,18 @@ export default function Home() {
                   <div>
                     <small>SLOTS</small>
                     <b>
-                      {t.slots_filled}/{t.slots_total}
+                      {t.entry_fee === 0 ? (freeCounts.find(c => c.match_id === t.id)?.occupied ?? 0) : t.slots_filled}/{t.slots_total}
                     </b>
                   </div>
                 </div>
 
                 <button
                   className="outline"
+                  data-verse-target={availableFree?.id === t.id ? 'free-match' : undefined}
                   onClick={() => {
                     setSelected(t.id);
                     setMode(t.mode);
+                    setFreeNotice('');
 
                     document
                       .getElementById('register')
@@ -385,7 +430,7 @@ export default function Home() {
                       });
                   }}
                 >
-                  REGISTER FOR MATCH ↗
+                  {t.entry_fee === 0 ? 'VIEW FREE TOURNAMENT' : 'REGISTER FOR MATCH ↗'}
                 </button>
               </article>
             ))
@@ -424,6 +469,7 @@ export default function Home() {
 
               <input
                 value={name}
+                data-verse-target={!name.trim() ? 'details' : undefined}
                 onChange={e => setName(e.target.value)}
                 placeholder="Your player name"
               />
@@ -434,6 +480,7 @@ export default function Home() {
 
               <input
                 value={uid}
+                data-verse-target={name.trim() && !uid.trim() ? 'details' : undefined}
                 onChange={e => setUid(e.target.value)}
                 placeholder="Your game UID"
               />
@@ -456,6 +503,7 @@ export default function Home() {
                 value={selected}
                 onChange={e => {
                   setSelected(e.target.value);
+                  setFreeNotice('');
 
                   const tournament = tournaments.find(
                     t => t.id === e.target.value
@@ -472,7 +520,7 @@ export default function Home() {
 
                 {tournaments.map(t => (
                   <option key={t.id} value={t.id}>
-                    {t.title} — ₹{t.entry_fee}
+                    {t.title} — {t.entry_fee === 0 ? coinLabel(t.bv_coin_cost ?? 0) : `₹${t.entry_fee}`}
                   </option>
                 ))}
               </select>
@@ -484,6 +532,7 @@ export default function Home() {
               <select
                 value={mode}
                 onChange={e => setMode(e.target.value)}
+                disabled={!!selectedFree}
               >
                 <option>Solo</option>
                 <option>Duo</option>
@@ -491,23 +540,34 @@ export default function Home() {
               </select>
             </label>
 
-            <button
-              className="cta full"
-              disabled={loading || !user}
-              onClick={register}
-            >
-              {user
-                ? loading
-                  ? 'PLEASE WAIT...'
-                  : 'SUBMIT REGISTRATION'
-                : 'LOG IN TO REGISTER'}{' '}
-              ↗
-            </button>
-
-            <p className="hint">
-              Registration requests are subject
-              to host approval.
-            </p>
+            {selectedFree ? (
+              <div className="bv-join-panel">
+                <p><b>Free tournament</b> · {coinLabel(selectedFree.bv_coin_cost ?? 0)} to join</p>
+                {selectedFree.bv_cancelled_at ? <p>This match was cancelled.</p> : selectedEntry?.status === 'approved' ? (
+                  <a className="cta full" href={freeSlotUrl('tournament', selectedFree.id)} data-verse-target={waitingForSlot?.tournament_id === selectedFree.id ? 'slot' : undefined}>
+                    {selectedEntry.slot_number === null ? 'SELECT YOUR SLOT' : `VIEW YOUR SLOT ${selectedEntry.slot_number}`}
+                  </a>
+                ) : (
+                  <>
+                    <button className="cta full" data-verse-target="join" disabled={loading || !user || !!needsCoins || !!freeJoinClosed || selectedEntry?.status === 'rejected'} onClick={register}>
+                      {loading ? 'JOINING…' : user ? 'CONFIRM JOIN TOURNAMENT' : 'LOG IN TO REGISTER'}
+                    </button>
+                    {selectedEntry?.status === 'rejected' ? <p>Registration declined.</p> :
+                      freeJoinClosed ? <p>Registration is closed or the tournament is full.</p> :
+                      needsCoins ? <p>Your balance is {coinLabel(balance ?? 0)}.</p> :
+                      <p>Choose your slot immediately after joining.</p>}
+                  </>
+                )}
+                {freeNotice && <p role="status">{freeNotice}</p>}
+              </div>
+            ) : (
+              <>
+                <button className="cta full" disabled={loading || !user} onClick={register}>
+                  {user ? (loading ? 'PLEASE WAIT...' : 'SUBMIT REGISTRATION') : 'LOG IN TO REGISTER'} ↗
+                </button>
+                <p className="hint">Registration requests are subject to host approval.</p>
+              </>
+            )}
           </div>
 
           <div className="panel account" id="account">
@@ -528,15 +588,25 @@ export default function Home() {
                   SIGN OUT
                 </button>
 
+                <BvWallet key={user.id} player={user.id} balance={balance} />
+
                 <h3 className="spaced">
                   MY REGISTRATIONS
                 </h3>
 
-                {freeEntries.map(e=> <div className="reg-row" key={'free-'+e.tournament_id}><div>
-                  <span>{tournaments.find(t=>t.id===e.tournament_id)?.title||'Free tournament'}</span>
-                  <p className="hint">Free entry · {e.status==='pending'?'Waiting for host approval':e.status}</p>
-                  {e.status==='approved' && (e.slot_number!==null?<b>YOUR SLOT: {e.slot_number}</b>:<button className="cta full" onClick={()=>router.push('/free-slots?match='+encodeURIComponent(e.tournament_id))}>BOOK YOUR SLOT</button>)}
-                </div></div>)}
+                {freeEntries.map(entry => (
+                  <div className="reg-row" key={entry.tournament_id}>
+                    <div>
+                      <span>{tournaments.find(t => t.id === entry.tournament_id)?.title || 'Free tournament'}</span>
+                      <p className="hint">{entry.status === 'approved' ? 'Registered' : entry.status === 'rejected' ? 'Declined' : 'Awaiting your confirmation'}</p>
+                      {entry.status === 'approved' && (
+                        <a className="cta full" href={freeSlotUrl('tournament', entry.tournament_id)} data-verse-target={waitingForSlot?.tournament_id === entry.tournament_id && selectedFree?.id !== entry.tournament_id ? 'slot' : undefined}>
+                          {entry.slot_number === null ? 'SELECT YOUR SLOT' : `VIEW YOUR SLOT ${entry.slot_number}`}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
                 {mine.length ? (
                   mine.map(r => (
                     <div
@@ -603,11 +673,7 @@ export default function Home() {
               </>
             ) : (
               <>
-                <p className="muted">
-                  Create an account or sign in to
-                  register and view your room details
-                  when approved.
-                </p>
+                <p className="muted">Create an account to get 20 BV Coins and join free community tournaments.</p>
 
                 <label>
                   Display name
@@ -675,6 +741,7 @@ export default function Home() {
 
                 <button
                   className="outline full"
+                  data-verse-target="google"
                   disabled={loading}
                   onClick={googleSignIn}
                 >
@@ -686,7 +753,7 @@ export default function Home() {
         </div>
 
         {notice && (
-          <div className="notice">{notice}</div>
+          <div className="notice" role="status">{notice}</div>
         )}
       </section>
 

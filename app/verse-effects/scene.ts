@@ -1,0 +1,496 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { energyParticles, lightningField, plasmaLayer, radiantSheet, seeded } from './energy';
+
+export type RenderTier = 'extreme' | 'high' | 'lite';
+type SceneMode = 'intro' | 'reactor';
+type SceneOptions = {
+  tier: RenderTier;
+  signal: AbortSignal;
+  onFrame: (second: number) => void;
+  onContextLost: () => void;
+};
+
+const STATION = -145;
+const TAU = Math.PI * 2;
+const { lerp, clamp, smoothstep } = THREE.MathUtils;
+const stage = (time: number, start: number, end: number) => smoothstep(time, start, end);
+
+function tunnelModel(high: boolean) {
+  const tunnel = new THREE.Group();
+  const walls = new THREE.MeshStandardMaterial({ color: 0x19273a, metalness: .88, roughness: .38, side: THREE.BackSide });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x243748, metalness: .9, roughness: .3 });
+  const braces = new THREE.MeshStandardMaterial({ color: 0x111d30, metalness: .72, roughness: .38 });
+  const neon = new THREE.MeshBasicMaterial({ color: new THREE.Color(.024, .29, 1.35) });
+  const pale = new THREE.MeshBasicMaterial({ color: new THREE.Color(.13, .72, 1.48) });
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.13, 5.13, 144, 16, 1, true), walls);
+  drum.rotation.x = Math.PI / 2;
+  drum.position.z = -66;
+  tunnel.add(drum);
+
+  const object = new THREE.Object3D();
+  const steps = high ? 32 : 23;
+  const hoops = new THREE.InstancedMesh(new THREE.TorusGeometry(4.84, .14, high ? 8 : 5, 16), steel, steps);
+  const trim = new THREE.InstancedMesh(new THREE.TorusGeometry(4.6, .026, 5, 16), neon, steps);
+  const conduit = new THREE.InstancedMesh(new THREE.BoxGeometry(.075, .095, 3.82), neon, steps * 8);
+  const plates = new THREE.InstancedMesh(new THREE.BoxGeometry(1.3, .18, 3.93), braces, steps * 8);
+  const bolts = new THREE.InstancedMesh(new THREE.BoxGeometry(.17, .105, .41), pale, steps * 8);
+  for (let i = 0; i < steps; i++) {
+    const z = 4 - i * (139 / steps);
+    object.position.set(0, 0, z);
+    object.rotation.set(0, 0, Math.PI / 16);
+    object.scale.setScalar(i % 6 === 0 ? 1.035 : 1);
+    object.updateMatrix();
+    hoops.setMatrixAt(i, object.matrix);
+    object.position.z = z - .15;
+    object.scale.setScalar(1);
+    object.updateMatrix();
+    trim.setMatrixAt(i, object.matrix);
+    for (let j = 0; j < 8; j++) {
+      const theta = j * TAU / 8 + Math.PI / 16;
+      const slot = i * 8 + j;
+      object.position.set(Math.cos(theta) * 4.93, Math.sin(theta) * 4.93, z - 1.85);
+      object.rotation.z = theta - Math.PI / 2;
+      object.updateMatrix();
+      plates.setMatrixAt(slot, object.matrix);
+      object.position.x *= .965;
+      object.position.y *= .965;
+      object.updateMatrix();
+      conduit.setMatrixAt(slot, object.matrix);
+      object.position.z = z - .5;
+      object.updateMatrix();
+      bolts.setMatrixAt(slot, object.matrix);
+    }
+  }
+  tunnel.add(hoops, trim, conduit, plates, bolts);
+  const stationRim = new THREE.Mesh(new THREE.TorusGeometry(4.72, .3, 10, 24), steel);
+  stationRim.position.z = -136;
+  tunnel.add(stationRim);
+  return tunnel;
+}
+
+function reactorModel(high: boolean, extreme: boolean) {
+  const reactor = new THREE.Group();
+  reactor.position.z = STATION;
+  const detail = extreme ? 104 : high ? 68 : 38;
+  const core = plasmaLayer(1.39, detail, 0);
+  const shell = plasmaLayer(2.36, detail, 1);
+  const corona = plasmaLayer(2.73, detail, 2);
+  const extraLayers = extreme ? [plasmaLayer(2.06, detail, 1.5), plasmaLayer(2.53, detail, 2.5)] : [];
+  const haze = radiantSheet(16, 0);
+  haze.position.z = -3.7;
+  const particles = energyParticles(extreme ? 12000 : high ? 5400 : 1550);
+  const thunder = lightningField(extreme ? 76 : high ? 27 : 13);
+  const rings = new THREE.Group();
+  const ringMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x1a3b5d, metalness: .89, roughness: .34, emissive: 0x0554aa, emissiveIntensity: .49,
+  });
+  const trimMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.04,.48,1.33), transparent: true, opacity: .68 });
+  const supports = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x172e46, roughness: .37, metalness: .89 });
+  for (let i = 0; i < 3; i++) {
+    const belt = new THREE.Group();
+    belt.rotation.set(.88 + i * .57, .23 - i * .56, .17 + i * .79);
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(2.61 + .26 * i, .041, 7, high ? 110 : 58, i === 1 ? Math.PI * 1.8 : TAU), ringMaterial);
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(2.65 + .26 * i, .015, 5, high ? 100 : 52, Math.PI * 1.15), trimMaterial);
+    trim.rotation.z = i * 1.7;
+    belt.add(edge, trim);
+    const markers = new THREE.InstancedMesh(new THREE.BoxGeometry(.14, .068, .105), trimMaterial, 24);
+    const layout = new THREE.Object3D();
+    for (let j = 0; j < 24; j++) {
+      const angle = j * TAU / 24;
+      layout.position.set(Math.cos(angle) * (2.61 + .26 * i), Math.sin(angle) * (2.61 + .26 * i), 0);
+      layout.rotation.z = angle - Math.PI / 2;
+      layout.updateMatrix();
+      markers.setMatrixAt(j, layout.matrix);
+    }
+    belt.add(markers);
+    rings.add(belt);
+  }
+
+  const cradle = new THREE.Mesh(new THREE.CylinderGeometry(2.02, 2.6, .31, high ? 56 : 30), bodyMat);
+  cradle.position.y = -2.98;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(2.08, .037, 5, high ? 98 : 48), trimMaterial);
+  rim.position.y = -2.81;
+  rim.rotation.x = Math.PI / 2;
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.88, .36, 30), bodyMat);
+  socket.position.y = -2.75;
+  supports.add(cradle, rim, socket);
+
+  const waves = Array.from({length: extreme ? 4 : 2}, () => radiantSheet(5, 2));
+  for (const wave of waves) wave.position.z = -.34;
+  reactor.add(haze, core, shell, corona, ...extraLayers, particles, thunder.lines, rings, supports, ...waves);
+
+  function update(time: number, power: number, gather: number, pixel: number, shock: number, home: boolean) {
+    reactor.visible = power > .008;
+    if (!reactor.visible) return;
+    for (const layer of [core, shell, corona, ...extraLayers]) {
+      layer.material.uniforms.time.value = time;
+      layer.material.uniforms.power.value = power;
+    }
+    core.rotation.y = time * .29;
+    shell.rotation.set(time * -.12, time * .31, .19);
+    corona.rotation.set(.5 + time * .16, time * -.13, -.25);
+    extraLayers.forEach((layer, i) => layer.rotation.set(time * .15, -time * .22, i * .75));
+    haze.material.uniforms.time.value = time;
+    haze.material.uniforms.energy.value = power * 1.17;
+    particles.material.uniforms.time.value = time;
+    particles.material.uniforms.gather.value = gather;
+    particles.material.uniforms.power.value = power * (.86 + shock * .28);
+    particles.material.uniforms.pixel.value = pixel;
+    thunder.update(time, power * (.85 + shock * .25));
+    rings.rotation.set(.24 + Math.sin(time * .42) * .17, time * .21, .18 + time * .09);
+    ringMaterial.emissiveIntensity = .37 + shock * .76;
+    trimMaterial.opacity = power * .86;
+    supports.visible = home || power > .66;
+    for (let i = 0; i < waves.length; i++) {
+      const spread = home ? (time * .21 + i * (extreme ? .25 : .52)) % 1 : clamp(shock + i * .17, 0, 1);
+      const wave = waves[i];
+      wave.scale.setScalar(1.14 + spread * (home ? 1.6 : 3.5));
+      wave.material.uniforms.energy.value = (home ? .17 : .88 * Math.min(1, shock * 12)) * Math.sin(spread * Math.PI) * power;
+      wave.material.uniforms.time.value = time + i;
+    }
+  }
+
+  return { reactor, update };
+}
+
+function portalModel(high: boolean) {
+  const portal = new THREE.Group();
+  portal.position.z = STATION + .25;
+  const vortex = radiantSheet(11, 1);
+  const haze = radiantSheet(19, 0);
+  haze.position.z = -.37;
+  const rings = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    color: new THREE.Color(.065, .57, 1.28), opacity: 0 });
+  for (let i = 0; i < 4; i++) {
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(3.45 + i * .36, i === 0 ? .065 : .028, 8, high ? 132 : 68, i === 0 ? TAU : TAU * .71), material);
+    arc.rotation.set(i * .15, -i * .119, i * 2.08);
+    rings.add(arc);
+  }
+  const thunder = lightningField(high ? 18 : 8);
+  thunder.lines.scale.set(1.34, 1.34, .42);
+  portal.add(haze, vortex, rings, thunder.lines);
+  function update(time: number, power: number) {
+    portal.visible = power > .004;
+    if (!portal.visible) return;
+    vortex.material.uniforms.time.value = time * 1.21;
+    vortex.material.uniforms.energy.value = power * 1.1;
+    haze.material.uniforms.energy.value = power * 1.45;
+    haze.material.uniforms.time.value = time;
+    material.opacity = power * .88;
+    rings.rotation.z = time * .72;
+    rings.children.forEach((ring, i) => { ring.rotation.z = time * (.3 - i * .21) + i * 2.08; });
+    thunder.update(time * 1.27, power * .91);
+  }
+  return { portal, update };
+}
+
+type Shard = { object: THREE.Mesh; target: THREE.Vector3; offset: THREE.Vector3; spin: THREE.Vector3; delay: number };
+
+async function emblemModel(signal: AbortSignal, high: boolean) {
+  const group = new THREE.Group();
+  group.position.set(0, .28, STATION + 3.38);
+  const shards: Shard[] = [];
+  const svg = await fetch('/battleverse-icon.svg', { signal });
+  if (!svg.ok) throw new Error('BATTLE_VERSE emblem is unavailable.');
+  const { paths } = new SVGLoader().parse(await svg.text());
+  const mark = new THREE.Group();
+  mark.scale.set(.088, -.088, .088);
+  mark.position.set(-32 * .088, 32 * .088, 0);
+  const random = seeded(341);
+  const edge = new THREE.MeshPhysicalMaterial({ color: 0x1b528c, metalness: .77, roughness: .29, emissive: 0x1677ce, emissiveIntensity: .65 });
+  const outlineMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.065, .63, 1.55), transparent: true, opacity: 0 });
+  const highlights = [0x26364f, 0xe1edf4, 0x399be2].map((color, i) => new THREE.MeshPhysicalMaterial({
+    color, metalness: i === 0 ? .94 : .73, roughness: i === 0 ? .34 : .28, clearcoat: .36,
+    clearcoatRoughness: .2, anisotropy: .59, anisotropyRotation: i * .57, envMapIntensity: 1.2,
+    emissive: i === 2 ? 0x064b89 : 0x051125, emissiveIntensity: i === 2 ? .5 : .14,
+  }));
+  const frontOffset = [-2.6, .38, .4];
+  paths.filter(path => path.userData?.node instanceof Element && path.userData.node.localName === 'path').forEach((path, index) => {
+    const lift = frontOffset[index] ?? 0;
+    const thickness = index === 0 ? 2.9 : 1.22;
+    const geometry = new THREE.ExtrudeGeometry(SVGLoader.createShapes(path), {
+      depth: thickness, bevelEnabled: true, bevelThickness: index === 0 ? .67 : .37,
+      bevelSize: index === 0 ? .55 : .31, bevelSegments: high ? 3 : 2, curveSegments: high ? 14 : 8,
+    });
+    const vertices = geometry.getAttribute('position');
+    const normals = geometry.getAttribute('normal');
+    const partitions = new Map<string, { positions: number[]; normals: number[]; material: THREE.Material }>();
+    for (const section of geometry.groups) {
+      for (let i = section.start; i < section.start + section.count; i += 3) {
+        const x = (vertices.getX(i) + vertices.getX(i + 1) + vertices.getX(i + 2)) / 3;
+        const y = (vertices.getY(i) + vertices.getY(i + 1) + vertices.getY(i + 2)) / 3;
+        const key = `${Math.floor(x / 12)}:${Math.floor(y / 12)}:${section.materialIndex}`;
+        let part = partitions.get(key);
+        if (!part) {
+          part = { positions: [], normals: [], material: section.materialIndex === 0 ? highlights[index] ?? highlights[0] : edge };
+          partitions.set(key, part);
+        }
+        for (let j = i; j < i + 3; j++) {
+          part.positions.push(vertices.getX(j), vertices.getY(j), vertices.getZ(j));
+          part.normals.push(normals.getX(j), normals.getY(j), normals.getZ(j));
+        }
+      }
+    }
+    geometry.dispose();
+    for (const part of partitions.values()) {
+      const piece = new THREE.BufferGeometry();
+      piece.setAttribute('position', new THREE.Float32BufferAttribute(part.positions, 3));
+      piece.setAttribute('normal', new THREE.Float32BufferAttribute(part.normals, 3));
+      piece.computeBoundingBox();
+      const target = piece.boundingBox!.getCenter(new THREE.Vector3());
+      piece.translate(-target.x, -target.y, -target.z);
+      target.z += lift;
+      const object = new THREE.Mesh(piece, part.material);
+      const angle = random() * TAU;
+      const distance = 45 + random() * 83;
+      shards.push({ object, target, offset: new THREE.Vector3(Math.cos(angle) * distance, Math.sin(angle) * distance, (random() - .52) * 115),
+        spin: new THREE.Vector3((random() - .5) * 5.5, (random() - .5) * 6.5, (random() - .5) * 4), delay: random() * .56 });
+      mark.add(object);
+    }
+    if (index === 0) {
+      for (const part of path.subPaths) {
+        const stroke = SVGLoader.pointsToStroke(part.getPoints(high ? 18 : 10), SVGLoader.getStrokeStyle(.7, '#58b9ff', 'round', 'round'));
+        if (!stroke) continue;
+        const border = new THREE.Mesh(stroke, outlineMaterial);
+        border.position.z = .62;
+        mark.add(border);
+      }
+    }
+  });
+  group.add(mark);
+
+  function update(time: number) {
+    group.visible = time > 3.87 && time < 6.42;
+    if (!group.visible) return;
+    const depart = stage(time, 5.98, 6.42);
+    group.rotation.set(.082 * Math.sin((time - 4) * 1.7), -.3 + stage(time, 4.05, 5.62) * .37 + depart * .36, -.052 + depart * .2);
+    group.scale.setScalar(1 - depart * .91);
+    group.position.z = STATION + 3.38 - depart * 3.4;
+    edge.emissiveIntensity = .55 + .67 * stage(time, 5.05, 5.71);
+    outlineMaterial.opacity = stage(time, 5.25, 5.64) * .86 * (1 - depart);
+    for (const shard of shards) {
+      const arrive = stage(time, 3.92 + shard.delay, 5.49 + shard.delay * .29);
+      const drift = 1 - arrive;
+      shard.object.position.copy(shard.target).addScaledVector(shard.offset, drift);
+      shard.object.rotation.set(shard.spin.x * drift, shard.spin.y * drift, shard.spin.z * drift);
+    }
+  }
+  return { group, update };
+}
+
+function illuminate(scene: THREE.Scene) {
+  const base = new THREE.HemisphereLight(0x90b9ff, 0x020612, .61);
+  const key = new THREE.PointLight(0xa7d4ff, 88, 22, 1.54);
+  key.position.set(-4.8, 5, STATION + 8.5);
+  const fill = new THREE.PointLight(0x0063ff, 104, 29, 1.52);
+  fill.position.set(4.4, .22, STATION + 4);
+  const cameraLight = new THREE.PointLight(0x4595ff, 22, 25, 1.17);
+  const engine = new THREE.PointLight(0x0f73ff, 110, 24, 1.38);
+  engine.position.set(0, 0, STATION + 1.1);
+  scene.add(base, key, fill, cameraLight, engine);
+  return { cameraLight, engine, fill };
+}
+
+export function webglAvailable() {
+  return typeof window !== 'undefined' && !!window.WebGL2RenderingContext;
+}
+
+export async function createVerseScene({ tier, signal, onFrame, onContextLost }: SceneOptions) {
+  const extreme = tier === 'extreme';
+  const high = tier !== 'lite';
+  const emblem = await emblemModel(signal, high);
+  const scene = new THREE.Scene();
+  scene.add(emblem.group);
+  if (signal.aborted) { disposeScene(scene); throw signal.reason; }
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ alpha: false, antialias: false, powerPreference: high ? 'high-performance' : 'low-power' });
+  } catch (error) {
+    disposeScene(scene);
+    throw error;
+  }
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+  renderer.domElement.className = 'verse-gl';
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  const contextLost = (event: Event) => { event.preventDefault(); onContextLost(); };
+  renderer.domElement.addEventListener('webglcontextlost', contextLost);
+
+  const camera = new THREE.PerspectiveCamera(49, 1, .075, 215);
+  const background = new THREE.Color(0x040a17);
+  scene.background = background;
+  const fog = new THREE.FogExp2(0x030818, .033);
+  scene.fog = fog;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const environment = pmrem.fromScene(room, .07, .1, 60, { size: high ? 128 : 64 });
+  room.dispose();
+  pmrem.dispose();
+  scene.environment = environment.texture;
+  scene.environmentIntensity = .7;
+  const lights = illuminate(scene);
+  const tunnel = tunnelModel(high);
+  const tunnelSparks = energyParticles(high ? 1700 : 610, true);
+  const tunnelThunder = lightningField(high ? 17 : 8, true);
+  tunnel.add(tunnelSparks, tunnelThunder.lines);
+  const reactor = reactorModel(high, extreme);
+  const portal = portalModel(high);
+  scene.add(tunnel, reactor.reactor, portal.portal);
+
+  const composer = high ? new EffectComposer(renderer) : null;
+  const bloom = high ? new UnrealBloomPass(new THREE.Vector2(1, 1), extreme ? 1.22 : 1.03, extreme ? .78 : .68, .69) : null;
+  const output = composer ? new OutputPass() : null;
+  if (composer && bloom && output) {
+    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(bloom);
+    composer.addPass(output);
+  }
+
+  let frame = 0;
+  let running = false;
+  let disposed = false;
+  let last = 0;
+  let elapsed = 0;
+  let mode: SceneMode = 'intro';
+  let pixel = 1;
+  let host: HTMLDivElement | null = null;
+  const cameraAim = new THREE.Vector3();
+  const resize = new ResizeObserver(size);
+
+  function size() {
+    if (!host || disposed) return;
+    const width = Math.max(1, host.clientWidth);
+    const height = Math.max(1, host.clientHeight);
+    const budget = extreme ? 3700000 : high ? 1980000 : 790000;
+    pixel = Math.min(window.devicePixelRatio || 1, extreme ? 2 : high ? 1.5 : 1.05, Math.sqrt(budget / (width * height)));
+    renderer.setPixelRatio(pixel);
+    renderer.setSize(width, height, false);
+    composer?.setPixelRatio(pixel);
+    composer?.setSize(width, height);
+    camera.aspect = width / height;
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(48 / 2)) * Math.max(1, .96 / camera.aspect)));
+    camera.updateProjectionMatrix();
+  }
+
+  function cinematic(time: number) {
+    const intoTunnel = Math.pow(clamp(time / 2, 0, 1), 1.48);
+    const arrival = stage(time, 1.92, 3.95);
+    const assemble = stage(time, 3.9, 5.92);
+    const cross = Math.pow(clamp((time - 6.07) / 1.93, 0, 1), 1.76);
+    const formingPortal = stage(time, 5.78, 6.82);
+    const glow = stage(time, .08, .65);
+    tunnel.visible = time < 2.28;
+    fog.density = lerp(.039, .009, stage(time, 1.72, 2.42));
+    scene.background = background.setRGB(.0028 * glow, .0068 * glow, .016 * glow);
+    camera.position.set(Math.sin(time * 2.4) * .23 * (1 - arrival) + Math.sin(time * .9) * arrival * .37,
+      Math.sin(time * 1.77) * .14 * (1 - arrival) + .22 * arrival, lerp(4.2, STATION + 21, intoTunnel) - arrival * 10.9 - assemble * .88 - cross * 15.85);
+    cameraAim.set(Math.sin(time * 1.05) * .2 * (1 - cross), .13 * arrival, camera.position.z - 12);
+    camera.lookAt(cameraAim);
+    camera.rotateZ(lerp(.07 * Math.sin(time * 1.58), -.023 * Math.sin(time * .71), arrival) + cross * .12);
+    lights.cameraLight.position.copy(camera.position);
+    lights.cameraLight.position.z -= 4.6;
+    lights.cameraLight.intensity = glow * (18 + 26 * Math.pow(.5 + .5 * Math.sin(time * 5.1), 2)) * (1 - arrival);
+    lights.engine.intensity = (21 + 88 * arrival + 37 * formingPortal) * stage(time, .52, 1.38);
+    lights.fill.position.x = 4.4 + Math.sin(time * 2.3) * 1.8;
+    if (tunnel.visible) {
+      tunnelSparks.material.uniforms.time.value = time;
+      tunnelSparks.material.uniforms.power.value = glow * (1 - stage(time, 1.86, 2.28));
+      tunnelSparks.material.uniforms.pixel.value = pixel;
+      tunnelThunder.update(time * 1.3, glow * .9 * (1 - stage(time, 1.77, 2.15)), camera.position.z);
+    }
+    reactor.update(time, stage(time, 1.14, 2.79) * (1 - formingPortal) * (1 - .35 * assemble),
+      stage(time, 1.82, 3.64), pixel, clamp((time - 5.22) / .95, 0, 1), false);
+    emblem.update(time);
+    portal.update(time, formingPortal);
+    renderer.toneMappingExposure = glow * lerp(.9, 1.08, arrival);
+  }
+
+  function idle(time: number) {
+    tunnel.visible = false;
+    emblem.group.visible = false;
+    portal.portal.visible = false;
+    scene.background = background.setRGB(.008, .018, .038);
+    fog.density = .009;
+    const drift = time * .25;
+    camera.position.set(Math.sin(drift) * 1.09, .45 + Math.sin(drift * .83) * .3, STATION + 9.75);
+    cameraAim.set(0, -.16, STATION);
+    camera.lookAt(cameraAim);
+    lights.cameraLight.intensity = 0;
+    lights.engine.intensity = 91 + 16 * Math.sin(time * 1.6);
+    renderer.toneMappingExposure = 1.06;
+    reactor.update(time + 3.5, 1, .92, pixel, 0, true);
+  }
+
+  function render(now: number) {
+    frame = 0;
+    if (!running || disposed) return;
+    const interval = 1000 / (extreme || (mode === 'intro' && high) ? 60 : high ? 40 : 27);
+    if (!last || now - last >= interval - 2) {
+      elapsed += last ? Math.min(.18, (now - last) / 1000) : 0;
+      last = now;
+      if (mode === 'intro') cinematic(elapsed);
+      else idle(elapsed);
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
+      if (mode === 'intro') onFrame(elapsed);
+    }
+    if (running && !disposed && !frame) frame = requestAnimationFrame(render);
+  }
+
+  return {
+    attach(nextHost: HTMLDivElement, nextMode: SceneMode, introTime: number) {
+      host = nextHost;
+      if (mode !== nextMode || !renderer.domElement.isConnected) { elapsed = nextMode === 'intro' ? introTime : 0; last = 0; }
+      mode = nextMode;
+      nextHost.appendChild(renderer.domElement);
+      resize.disconnect();
+      resize.observe(nextHost);
+      size();
+    },
+    run(enabled: boolean) {
+      if (disposed || running === enabled) return;
+      running = enabled;
+      last = 0;
+      if (enabled) frame = requestAnimationFrame(render);
+      else { cancelAnimationFrame(frame); frame = 0; }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      running = false;
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', contextLost);
+      renderer.domElement.remove();
+      disposeScene(scene);
+      environment.dispose();
+      output?.dispose();
+      bloom?.dispose();
+      composer?.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+    },
+  };
+}
+
+function disposeScene(scene: THREE.Scene) {
+  const geometry = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  scene.traverse(child => {
+    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments || child instanceof THREE.Points) {
+      geometry.add(child.geometry);
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) materials.add(material);
+      if (child instanceof THREE.InstancedMesh) child.dispose();
+    }
+  });
+  for (const g of geometry) g.dispose();
+  for (const m of materials) m.dispose();
+}

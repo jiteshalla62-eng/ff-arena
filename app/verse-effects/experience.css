@@ -1,0 +1,309 @@
+.hero-art.hero-art--verse {
+  min-height: clamp(390px, 37vw, 560px);
+  margin-left: clamp(10px, 2.4vw, 40px);
+  align-self: stretch;
+  overflow: visible;
+  background: none;
+}
+
+.verse-experience {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+}
+
+.verse-reactor {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #070f21;
+  box-shadow: inset 0 0 65px #071023, 0 24px 75px #02061371;
+  pointer-events: none;
+}
+
+.verse-reactor::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 1px solid #7ec1ff2b;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 50% 43%, transparent 60%, #0308149c 100%);
+  box-shadow: inset 0 0 38px #06112591;
+}
+
+.verse-gl {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.verse-poster {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 48% 35%, #23548b72, transparent 47%),
+    repeating-linear-gradient(143deg, #4177ad0b 0 1px, transparent 1px 27px),
+    linear-gradient(145deg, #0c1930, #060d1e);
+}
+
+.verse-poster img {
+  grid-area: 1 / 1;
+  z-index: 1;
+  width: clamp(112px, 34%, 190px);
+  height: auto;
+  border-radius: 19%;
+  border: 1px solid #78c7ff55;
+  box-shadow: 0 0 52px #128bff5e, 0 26px 84px #020610;
+}
+
+.verse-poster i {
+  position: absolute;
+  width: 70%;
+  aspect-ratio: 1;
+  border: 1px solid #70b6f73e;
+  border-radius: 50%;
+  transform: rotate(-32deg) scaleY(.62);
+  box-shadow: inset 0 0 22px #227cff36, 0 0 27px #227cff4a;
+}
+
+.verse-poster i:nth-child(2) { transform: rotate(39deg) scaleY(.63); }
+.verse-experience[data-effects='ready'] .verse-poster { visibility: hidden; }
+
+.verse-reactor-controls {
+  position: absolute;
+  right: 13px;
+  bottom: 13px;
+  z-index: 3;
+}
+
+.verse-quality {
+  min-width: 154px;
+  display: grid;
+  gap: 4px;
+  padding: 9px 12px;
+  border: 1px solid #759bc345;
+  border-radius: 9px;
+  background: #060e1ee8;
+  box-shadow: 0 7px 25px #01030b4a;
+  color: #b3d0ed;
+  font: 700 .71rem/1.2 Inter, sans-serif;
+  letter-spacing: .055em;
+}
+
+.verse-quality select {
+  appearance: none;
+  min-height: 28px;
+  min-width: 127px;
+  padding: 4px 18px 4px 0;
+  border: 0;
+  border-radius: 3px;
+  color: #f1f8ff;
+  color-scheme: dark;
+  font: 700 .875rem/1.2 Inter, sans-serif;
+  background:
+    linear-gradient(45deg, transparent 51%, #8ebcef 52%) calc(100% - 7px) center / 5px 5px no-repeat,
+    linear-gradient(135deg, #8ebcef 51%, transparent 52%) calc(100% - 2px) center / 5px 5px no-repeat;
+  cursor: pointer;
+}
+
+.verse-quality select:focus-visible { outline: 2px solid #8bceff; outline-offset: 3px; }
+
+.verse-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  min-height: 100dvh;
+  isolation: isolate;
+  color: #eef7ff;
+  background: #02040a;
+  opacity: var(--verse-screen-opacity, 1);
+  font-family: Inter, sans-serif;
+}
+
+.verse-screen-canvas, .verse-screen-vignette { position: absolute; inset: 0; pointer-events: none; }
+.verse-screen-vignette {
+  background:
+    linear-gradient(to bottom, #030612e3 0%, transparent 23%, transparent 68%, #020613e8 100%),
+    radial-gradient(ellipse at 50% 47%, transparent 56%, #01030d71 100%);
+}
+
+.verse-screen-top, .verse-screen-bottom {
+  position: absolute;
+  inset-inline: max(clamp(16px, 5vw, 68px), env(safe-area-inset-left));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  border: 0;
+  background: none;
+}
+
+.verse-screen-top { top: max(clamp(16px, 4vw, 47px), env(safe-area-inset-top)); }
+.verse-screen-bottom { padding: 0; bottom: max(clamp(19px, 4vw, 53px), env(safe-area-inset-bottom)); }
+
+.verse-wordmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #f4f7ff;
+  font: 800 clamp(1.1rem, 2.8vw, 1.8rem)/1 'Barlow Condensed', Impact, sans-serif;
+  letter-spacing: .09em;
+  white-space: nowrap;
+}
+
+.verse-wordmark b { color: #65c6ff; }
+.verse-wordmark img { border-radius: 6px; }
+
+.verse-scene-status {
+  min-width: min(52%, 290px);
+  display: grid;
+  gap: 10px;
+  color: #cde4ff;
+  font: 700 clamp(.78rem, 1.4vw, .95rem)/1.3 Inter, sans-serif;
+}
+
+.verse-progress {
+  height: 2px;
+  overflow: hidden;
+  background: #a9cfff39;
+  border-radius: 4px;
+}
+
+.verse-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #83d9ff;
+  transform: scaleX(var(--verse-progress, 0));
+  transform-origin: left;
+}
+
+.verse-skip {
+  min-height: 44px;
+  flex: 0 0 auto;
+  padding: 10px 15px;
+  border: 1px solid #76b6e887;
+  border-radius: 8px;
+  color: #eff8ff;
+  background: #081323dd;
+  font: 800 .72rem/1.2 Inter, sans-serif;
+  letter-spacing: .065em;
+  cursor: pointer;
+}
+
+.verse-skip:hover { background: #143352; border-color: #a3dafa; }
+
+.verse-slogan {
+  position: absolute;
+  inset-inline: 10px;
+  bottom: clamp(84px, 14vh, 164px);
+  display: grid;
+  justify-items: center;
+  gap: .08em;
+  color: #edf7ff;
+  font: 900 clamp(1.55rem, 4.25vw, 4.2rem)/.89 'Barlow Condensed', Impact, sans-serif;
+  text-align: center;
+  letter-spacing: .105em;
+  text-shadow: 0 3px 22px #03091de0, 0 0 23px #4aa9e685;
+  animation: verse-type-reveal .62s .26s both ease-out;
+  pointer-events: none;
+}
+
+.verse-slogan strong { color: #9de2ff; }
+
+@keyframes verse-type-reveal {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.verse-guide {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.verse-energized { position: relative; }
+.panel input.verse-energized, .panel select.verse-energized {
+  border-color: #79cbff;
+  box-shadow: 0 0 0 2px #56b9ff28, 0 0 22px #228ce84a;
+  animation: verse-input-energy 2.4s ease-in-out infinite;
+}
+.verse-energized::after {
+  position: absolute;
+  content: '';
+  inset: -4px;
+  border: 1px solid #82ccffb3;
+  border-radius: 9px;
+  box-shadow: 0 0 14px #3297ff66, inset 0 0 9px #3ea9ff19;
+  animation: verse-receive 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes verse-receive { 50% { opacity: .57; } }
+@keyframes verse-input-energy { 50% { box-shadow: 0 0 0 2px #56b9ff14, 0 0 11px #228ce824; } }
+
+.verse-confirmed-slot { position: relative; isolation: isolate; }
+.verse-slot-wave {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: min(130%, 550px);
+  height: 114px;
+  left: 40%;
+  top: 50%;
+  z-index: -1;
+  translate: -50% -50%;
+  pointer-events: none;
+  animation: verse-slot-expand 1.4s cubic-bezier(.19, .67, .26, 1) both;
+}
+
+.verse-slot-wave svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #63caff;
+  stroke-width: 1.9;
+  filter: drop-shadow(0 0 5px #3da5ff);
+}
+
+.verse-slot-wave svg path:first-child { stroke-width: 2.9; stroke: #b2e9ff; }
+.verse-slot-wave svg ellipse:last-child { opacity: .58; }
+
+@keyframes verse-slot-expand {
+  0% { opacity: 0; scale: .28 .42; }
+  21% { opacity: .84; }
+  100% { opacity: 0; scale: 1.12 1.34; }
+}
+
+@media (max-width: 750px) {
+  .hero-art.hero-art--verse { margin: 26px 0 0; min-height: clamp(292px, 91vw, 490px); }
+  .verse-reactor { border-radius: 15px; }
+  .verse-quality { min-width: 100px; padding: 8px 9px; }
+  .verse-quality select { min-width: 97px; min-height: 31px; max-width: 100%; }
+  .verse-screen-bottom { flex-direction: row; align-items: center; }
+  .verse-slogan { bottom: max(97px, 15vh); }
+}
+
+@media (max-height: 460px) and (orientation: landscape) {
+  .verse-screen-top { top: max(10px, env(safe-area-inset-top)); }
+  .verse-screen-bottom { bottom: max(11px, env(safe-area-inset-bottom)); }
+  .verse-slogan { bottom: 70px; font-size: clamp(1.3rem, 5vh, 2rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verse-guide, .verse-slot-wave, .verse-screen[data-scene='loading'] { display: none; }
+  .verse-energized::after, .verse-slogan, .panel input.verse-energized, .panel select.verse-energized { animation: none; }
+}

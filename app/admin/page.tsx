@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import BvAdmin from '../components/bv-admin';
 
 type T = {
   id: string;
@@ -12,6 +13,8 @@ type T = {
   prize_pool: number;
   starts_at: string;
   slots_total: number;
+  bv_coin_cost: number;
+  bv_cancelled_at: string | null;
   description: string | null;
   is_published: boolean;
 };
@@ -41,6 +44,7 @@ export default function Admin() {
   const [mode, setMode] = useState('Squad');
   const [map, setMap] = useState('Bermuda');
   const [fee, setFee] = useState('50');
+  const [coinCost, setCoinCost] = useState('0');
   const [prize, setPrize] = useState('1000');
   const [date, setDate] = useState('');
   const [slots, setSlots] = useState('48');
@@ -128,6 +132,10 @@ export default function Admin() {
 
   async function create() {
     try {
+      if (Number(fee) === 0 && (!coinCost.trim() || !Number.isInteger(Number(coinCost)) || Number(coinCost) < 0 || Number(coinCost) > 2147483647)) {
+        setNotice('Enter a valid whole-number BV Coin requirement.');
+        return;
+      }
       const { error } = await db()
         .from('tournaments')
         .insert({
@@ -135,6 +143,7 @@ export default function Admin() {
           mode,
           map_name: map,
           entry_fee: Number(fee),
+          ...(Number(fee) === 0 ? { bv_coin_cost: Number(coinCost) } : {}),
           prize_pool: Number(prize),
           starts_at: new Date(date).toISOString(),
           slots_total: Number(slots),
@@ -286,7 +295,7 @@ export default function Admin() {
           HOST CONTROL PANEL
         </span>
 
-        <a href="/free-slots?host=1">FREE SLOT LIST ↗</a>
+        <a href="#bv-admin">BV COINS &amp; SLOTS</a>
         <a href="/">VIEW WEBSITE ↗</a>
       </nav>
 
@@ -346,6 +355,11 @@ export default function Admin() {
               />
             </label>
 
+            {Number(fee) === 0 && <label>
+              BV Coins required
+              <input type="number" min="0" max="2147483647" step="1" value={coinCost} onChange={e => setCoinCost(e.target.value)} />
+            </label>}
+
             <label>
               Prize pool (₹)
 
@@ -399,6 +413,8 @@ export default function Admin() {
             PUBLISH TOURNAMENT ↗
           </button>
         </div>
+
+        <BvAdmin tournaments={tournaments} onTournamentChanged={load} />
 
         <div
           style={{

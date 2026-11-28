@@ -216,6 +216,7 @@ button:disabled {
 
 .hero-art {
   position: relative;
+  min-width: 0;
   min-height: 400px;
   display: grid;
   place-items: center;
@@ -224,6 +225,14 @@ button:disabled {
     #2563eb38,
     transparent 60%
   );
+}
+
+.bv-hero-mark {
+  position: relative;
+  width: clamp(150px, 62%, 240px);
+  height: auto;
+  border-radius: 19%;
+  box-shadow: 0 0 55px #1775ca75, 0 18px 70px #0208149e;
 }
 
 .ring {
@@ -286,7 +295,7 @@ button:disabled {
 
 .section-head {
   display: flex;
-  align-items: end;
+  align-items: flex-end;
   justify-content: space-between;
   margin-bottom: 28px;
 }
@@ -756,4 +765,143 @@ a:focus-visible {
   * {
     transition: none !important;
   }
+}
+
+.bv-nav-actions,
+.bv-slot-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.bv-nav-actions {
+  justify-content: flex-end;
+  font-size: .875rem;
+  color: #c9ddf7;
+}
+
+.bv-coin-pill {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 12px;
+  border: 1px solid #2f71a7;
+  border-radius: 999px;
+  background: #0b2944;
+  color: #9cdeff;
+  box-shadow: inset 0 0 16px #38bdf817;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.bv-wallet, .bv-admin {
+  scroll-margin-top: 98px;
+}
+
+.bv-wallet, .bv-join-panel {
+  margin-top: 20px;
+  padding: clamp(14px, 3vw, 20px);
+  background: radial-gradient(ellipse at top right, #13538750, transparent 65%), #08162b;
+  border: 1px solid #286194;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.bv-wallet-balance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.bv-wallet-balance h3,
+.bv-admin h4,
+.bv-admin-match p {
+  margin: 0;
+}
+
+.bv-wallet-balance strong {
+  color: #90dbff;
+  font: 800 clamp(1.45rem, 4vw, 2rem)/1.2 'Barlow Condensed', Arial, sans-serif;
+}
+
+.bv-wallet p, .bv-join-panel p, .bv-admin-match p {
+  color: #bfcee2;
+  line-height: 1.5;
+  font-size: .875rem;
+}
+
+.bv-ledger, .bv-player-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+
+.bv-ledger li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-top: 1px solid #25486e;
+  font-size: .875rem;
+}
+
+.bv-ledger li div:last-child { text-align: right; }
+.bv-ledger small, .bv-player-list small { display: block; margin-top: 5px; color: #afc5df; }
+.bv-credit, .bv-confirmed { color: #84efba; }
+.bv-debit, .bv-occupied { color: #ffafb7; }
+.bv-available { color: #99ddff; }
+
+.bv-admin > .panel { margin: 16px 0; }
+.bv-admin-match {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid #25486e;
+}
+
+.bv-admin-match > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.bv-admin-match .outline { margin: 0; }
+.bv-admin .bv-slot-legend { font-size: .875rem; }
+.bv-admin h4:not(:first-child) { margin: 16px 0 8px; }
+.bv-player-list li + li { margin-top: 6px; }
+.bv-player-list button {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 13px;
+  background: #0a1b33;
+  color: #eef6ff;
+  border: 1px solid #28527e;
+  border-radius: 8px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.bv-player-list button[aria-pressed='true'] { border-color: #69d6ff; background: #113455; }
+.bv-player-list button strong { color: #9cdeff; }
+
+@media (max-width: 750px) {
+  .bv-home-nav { height: auto; min-height: 70px; gap: 8px; padding-block: 9px; }
+  .bv-nav-actions { gap: 4px 10px; font-size: .8rem; }
+  .bv-coin-pill { padding-inline: 9px; }
+  .bv-admin-match .outline { min-height: 44px; }
+}
+
+@media (max-width: 380px) {
+  .bv-home-nav .brand img { width: 25px; height: 25px; }
+  .bv-nav-actions { flex-direction: column; align-items: flex-end; }
+  .bv-ledger li { grid-template-columns: minmax(0, 1fr); }
+  .bv-ledger li div:last-child { text-align: left; }
 }

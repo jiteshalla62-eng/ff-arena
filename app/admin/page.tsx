@@ -309,6 +309,8 @@ export default function Admin() {
           BATTLE_VERSE <em>ADMIN</em>
         </h1>
 
+        <p><a className="outline" href="/community#admin">MANAGE COMMUNITY MATCHES, RANKINGS &amp; UPDATES</a></p>
+
         <div className="panel admin-form">
           <h3>PUBLISH A TOURNAMENT</h3>
 

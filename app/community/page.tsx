@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { coinLabel, confirmFreeJoin, freeSlotUrl, walletBalance, type MatchCounts } from '@/lib/bv-coins';
 import { supabase } from '@/lib/supabase';
+import { communityProfile, communityPublicData, saveCommunityProfile } from '../portal-data';
 import './community.css';
 
 type Match = { id: string; title: string; starts_at: string; mode: string; slots: number; state: string; bv_coin_cost: number };
@@ -56,12 +57,7 @@ export default function Community() {
     const version = ++request.current;
     const { data: { user: account } } = await db.auth.getUser();
     const id = account?.id ?? null;
-    const [matchRows, scoreRows, newsRows, matchCounts] = await Promise.all([
-      db.from('bv_community_matches').select('*').order('starts_at'),
-      db.from('bv_community_scores').select('*').order('points', { ascending: false }).order('wins', { ascending: false }),
-      db.from('bv_community_announcements').select('*').order('created_at', { ascending: false }),
-      db.rpc('bv_match_counts', { p_source: 'community' }),
-    ]);
+    const [matchRows, scoreRows, newsRows, matchCounts] = await Promise.all(communityPublicData(db));
     if (version !== request.current) return;
     setUser(id);
     for (const result of [matchRows, scoreRows, newsRows, matchCounts]) if (result.error) throw result.error;
@@ -84,7 +80,7 @@ export default function Community() {
       db.rpc('bv_can_manage_community'),
       db.from('bv_community_entries').select('id,match_id,user_id,nickname,game_uid,status,slot_number'),
       db.from('bv_community_rooms').select('*'),
-      db.from('bv_community_profiles').select('nickname,team,game_uid').eq('user_id', id).maybeSingle(),
+      communityProfile(db, id),
       walletBalance(db, id),
     ]);
     if (version !== request.current) return;
@@ -112,6 +108,10 @@ export default function Community() {
   }, [refresh]);
 
   useEffect(() => { try { setReadAt(Number(localStorage.getItem('bv-community-news-read') || 0)); } catch {} }, []);
+
+  useEffect(() => {
+    if (admin && window.location.hash === '#admin') setTab('admin');
+  }, [admin]);
 
   async function act(work: () => PromiseLike<{ error: { message: string } | null }>, message: string) {
     setBusy(true);
@@ -249,7 +249,7 @@ export default function Community() {
         {user ? <>
           <form onSubmit={e => {
             e.preventDefault();
-            void act(() => db.from('bv_community_profiles').upsert({ user_id: user, nickname: profile.nickname.trim(), game_uid: profile.game_uid.trim() || null, team: profile.team.trim() }), 'Profile saved.');
+            void act(() => saveCommunityProfile(db, user, profile), 'Profile saved.');
           }}>
             {profileFields(false)}
             <button disabled={busy}>Save profile</button>

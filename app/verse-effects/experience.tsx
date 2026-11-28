@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { EnergyGuide, QUALITY_KEY, type GuidanceTarget } from './guidance';
-import type { createVerseScene, RenderTier } from './scene';
+import { EnergyGuide, type GuidanceTarget } from './guidance';
+import { QUALITY, QUALITY_KEY, readQuality, type Quality, type RenderTier } from './quality';
+import type { createVerseScene } from './scene';
 
-type Quality = 'auto' | RenderTier | 'off';
 type Phase = 'waiting' | 'intro' | 'reactor';
 type Runtime = Awaited<ReturnType<typeof createVerseScene>>;
 
@@ -13,14 +13,6 @@ const SESSION_KEY = 'bv-cinematic-seen';
 const DURATION = 8;
 const scenes = ['Enter the Thunder Dimension', 'Reactor Awakening', 'BATTLE_VERSE Logo Formation', 'Portal Transition'];
 let playedInCurrentDocument = false;
-
-function readQuality(): Quality {
-  try {
-    const saved = localStorage.getItem(QUALITY_KEY);
-    if (saved === 'extreme' || saved === 'high' || saved === 'lite' || saved === 'off') return saved;
-  } catch {}
-  return 'auto';
-}
 
 function rememberIntro() {
   playedInCurrentDocument = true;
@@ -37,7 +29,7 @@ function recommendedTier(): RenderTier {
   const device = navigator as Navigator & { deviceMemory?: number };
   const small = window.matchMedia('(max-width: 760px) and (pointer: coarse)').matches;
   return small || window.matchMedia('(pointer: coarse)').matches ||
-    (device.deviceMemory ?? 8) < 6 || (device.hardwareConcurrency || 8) <= 4 ? 'lite' : 'high';
+    (device.deviceMemory ?? 8) < 6 || (device.hardwareConcurrency || 8) <= 4 ? 'low' : 'high';
 }
 
 function QualityControl({ value, change, automatic, reduced }: {
@@ -49,16 +41,55 @@ function QualityControl({ value, change, automatic, reduced }: {
   return <label className="verse-quality">
     <span>Effects quality</span>
     <select value={value} onChange={event => change(event.target.value as Quality)}>
-      <option value="auto">{reduced ? 'Auto · reduced motion' : `Auto · ${automatic === 'high' ? 'High' : 'Low'}`}</option>
-      <option value="extreme">Extreme</option>
-      <option value="high">High</option>
-      <option value="lite">Low</option>
-      <option value="off">Off</option>
+      <option value="auto">{reduced ? 'AUTO · Reduced motion' : `AUTO · ${automatic === 'high' ? 'High' : 'Low'}`}</option>
+      <option value="max">MAX</option>
+      <option value="extreme">EXTREME</option>
+      <option value="high">HIGH</option>
+      <option value="low">LOW</option>
+      <option value="off">OFF</option>
     </select>
   </label>;
 }
 
-export default function VerseExperience({ target }: { target: GuidanceTarget | null }) {
+const displayModes: Quality[] = ['auto', 'max', 'extreme', 'high', 'low', 'off'];
+
+function GraphicsMenu({ value, change, automatic, reduced }: Parameters<typeof QualityControl>[0]) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElementTagNameMap['summary']>(null);
+  const selected = reduced ? 'Reduced motion' : value === 'auto' ? 'AUTO · ' + automatic.toUpperCase() : value.toUpperCase();
+
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      if (menu.current?.open && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false;
+    }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, []);
+
+  function close(focus = false) {
+    if (menu.current) menu.current.open = false;
+    if (focus) summary.current?.focus();
+  }
+
+  return <details ref={menu} className="portal-graphics" onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
+  }} onKeyDown={event => {
+    if (event.key === 'Escape' && menu.current?.open) { event.preventDefault(); close(true); }
+  }}>
+    <summary ref={summary} className="verse-quality"><span>Graphics quality</span><strong>{selected}</strong></summary>
+    <div className="portal-graphics-options" role="group" aria-label="Graphics presets">
+      {displayModes.map(choice => <button key={choice} type="button" aria-pressed={value === choice} onClick={() => {
+        change(choice);
+        close(true);
+      }}>
+        <strong>{choice.toUpperCase()}</strong>
+        <span>{choice === 'auto' ? 'Device recommended' : choice === 'off' ? 'Static graphics' : QUALITY[choice].fps + ' FPS target'}</span>
+      </button>)}
+    </div>
+  </details>;
+}
+
+export default function VerseExperience({ target, controls }: { target: GuidanceTarget | null; controls: HTMLElement | null }) {
   const [client, setClient] = useState(false);
   const [choice, setChoice] = useState<Quality>('auto');
   const [automatic, setAutomatic] = useState<RenderTier>('high');
@@ -66,8 +97,11 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
   const [phase, setPhase] = useState<Phase>('waiting');
   const [act, setAct] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading');
-  const [visible, setVisible] = useState(true);
+  const [instance, setInstance] = useState<Runtime | null>(null);
   const [foreground, setForeground] = useState(true);
+  const [slow, setSlow] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const warned = useRef(false);
   const sceneHost = useRef<HTMLDivElement>(null);
   const introHost = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
@@ -137,14 +171,6 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
   }, [client, showIntro, finishIntro]);
 
   useEffect(() => {
-    const host = sceneHost.current;
-    if (!host) return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: '40px' });
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
     if (!client || !tier) return;
     const loading = new AbortController();
     function fallback() {
@@ -152,6 +178,7 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
       loading.abort();
       runtime.current?.dispose();
       runtime.current = null;
+      setInstance(null);
       setStatus('fallback');
       finishIntro();
     }
@@ -162,7 +189,17 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
       const engine = await import('./scene');
       if (loading.signal.aborted) return;
       if (!engine.webglAvailable()) { fallback(); return; }
-      const scene = await engine.createVerseScene({ tier: tier!, signal: loading.signal, onContextLost: fallback,
+      const scene = await engine.createVerseScene({
+        tier: tier!, includeIntro: currentPhase.current !== 'reactor', signal: loading.signal, onContextLost: fallback,
+        onSlow() {
+          if (warned.current) return;
+          try {
+            if (sessionStorage.getItem('bv-effects-slow')) return;
+            sessionStorage.setItem('bv-effects-slow', '1');
+          } catch {}
+          warned.current = true;
+          setSlow(true);
+        },
         onFrame(second) {
           introTime.current = second;
           const next = Math.min(3, Math.floor(second / 2));
@@ -176,6 +213,7 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
       if (loading.signal.aborted) { scene.dispose(); return; }
       clearTimeout(bailout);
       runtime.current = scene;
+      setInstance(scene);
       if (currentPhase.current === 'waiting') {
         rememberIntro();
         currentPhase.current = 'intro';
@@ -190,22 +228,23 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
       runtime.current?.dispose();
       runtime.current = null;
     };
-  }, [client, tier, finishIntro]);
+  }, [client, tier, retry, finishIntro]);
 
-  useEffect(() => {
-    const scene = runtime.current;
-    if (!scene || status !== 'ready') return;
+  useLayoutEffect(() => {
+    if (!instance || instance !== runtime.current || status !== 'ready') return;
     const host = phase === 'intro' ? introHost.current : sceneHost.current;
-    if (host) scene.attach(host, phase === 'intro' ? 'intro' : 'reactor', introTime.current);
-  }, [phase, status, tier]);
+    if (host) instance.attach(host, phase === 'intro' ? 'intro' : 'reactor', introTime.current);
+  }, [instance, phase, status]);
 
   useEffect(() => {
-    runtime.current?.run(status === 'ready' && foreground && (phase === 'intro' || visible));
-  }, [status, foreground, phase, visible, tier]);
+    if (instance === runtime.current) instance?.run(status === 'ready' && foreground);
+  }, [instance, status, foreground]);
 
   function changeQuality(value: Quality) {
     try { localStorage.setItem(QUALITY_KEY, value); } catch {}
     setChoice(value);
+    setSlow(false);
+    if (status === 'fallback' && value === choice && value !== 'off') setRetry(attempt => attempt + 1);
     if (value === 'off') finishIntro();
   }
 
@@ -233,10 +272,15 @@ export default function VerseExperience({ target }: { target: GuidanceTarget | n
       <div className="verse-reactor" ref={sceneHost} aria-hidden="true">
         <div className="verse-poster"><i /><i /><img src="/battleverse-icon.svg" alt="" width={180} height={180} /></div>
       </div>
-      {!showIntro && <div className="verse-reactor-controls">
-        <QualityControl value={choice} change={changeQuality} automatic={automatic} reduced={reduced} />
-      </div>}
-      {!showIntro && client && tier && target && <EnergyGuide origin={sceneHost} target={target} lite={tier === 'lite'} extreme={tier === 'extreme'} />}
+      {!showIntro && controls && createPortal(<>
+        <GraphicsMenu value={choice} change={changeQuality} automatic={automatic} reduced={reduced} />
+        {tier && status === 'fallback' && <span className="verse-quality-note" role="status">Static graphics active</span>}
+        {tier && slow && status === 'ready' && <div className="verse-quality-note" role="status">
+          {tier === 'low' ? 'For smoother browsing, try turning graphics effects off.' : 'For smoother motion, try a lower graphics quality.'}
+          <button type="button" aria-label="Dismiss graphics recommendation" onClick={() => setSlow(false)}>×</button>
+        </div>}
+      </>, controls)}
+      {!showIntro && client && tier && status === 'ready' && <EnergyGuide origin={sceneHost} target={target} tier={tier} />}
       {cinematic && (client ? createPortal(cinematic, document.body) : cinematic)}
       <noscript><style>{'.verse-screen{display:none!important}'}</style></noscript>
     </div>

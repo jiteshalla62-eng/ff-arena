@@ -6,13 +6,15 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { energyParticles, lightningField, plasmaLayer, radiantSheet, seeded } from './energy';
+import { QUALITY, type RenderTier } from './quality';
 
-export type RenderTier = 'extreme' | 'high' | 'lite';
 type SceneMode = 'intro' | 'reactor';
 type SceneOptions = {
   tier: RenderTier;
+  includeIntro: boolean;
   signal: AbortSignal;
   onFrame: (second: number) => void;
+  onSlow: () => void;
   onContextLost: () => void;
 };
 
@@ -74,21 +76,27 @@ function tunnelModel(high: boolean) {
   return tunnel;
 }
 
-function reactorModel(high: boolean, extreme: boolean) {
+function reactorModel(tier: RenderTier) {
+  const settings = QUALITY[tier];
+  const high = tier !== 'low';
+  const max = tier === 'max';
   const reactor = new THREE.Group();
   reactor.position.z = STATION;
-  const detail = extreme ? 104 : high ? 68 : 38;
-  const core = plasmaLayer(1.39, detail, 0);
-  const shell = plasmaLayer(2.36, detail, 1);
-  const corona = plasmaLayer(2.73, detail, 2);
-  const extraLayers = extreme ? [plasmaLayer(2.06, detail, 1.5), plasmaLayer(2.53, detail, 2.5)] : [];
+  const detail = settings.sphereDetail;
+  const core = plasmaLayer(1.39, detail, 0, max);
+  const shell = plasmaLayer(2.36, detail, 1, max);
+  const corona = plasmaLayer(2.73, detail, 2, max);
+  const extraLayers = [[2.06, 1.5], [2.53, 2.5], [2.94, 3]]
+    .slice(0, settings.layers - 3).map(([radius, layer]) => plasmaLayer(radius, detail, layer, max));
+  const layers = [core, shell, corona, ...extraLayers];
   const haze = radiantSheet(16, 0);
   haze.position.z = -3.7;
-  const particles = energyParticles(extreme ? 12000 : high ? 5400 : 1550);
-  const thunder = lightningField(extreme ? 76 : high ? 27 : 13);
+  const particles = energyParticles(settings.particles);
+  const thunder = lightningField(settings.arcs);
   const rings = new THREE.Group();
   const ringMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x1a3b5d, metalness: .89, roughness: .34, emissive: 0x0554aa, emissiveIntensity: .49,
+    color: 0x1a3b5d, metalness: .89, roughness: max ? .26 : .34, emissive: 0x0554aa, emissiveIntensity: .49,
+    clearcoat: max ? .31 : 0,
   });
   const trimMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.04,.48,1.33), transparent: true, opacity: .68 });
   const supports = new THREE.Group();
@@ -122,14 +130,14 @@ function reactorModel(high: boolean, extreme: boolean) {
   socket.position.y = -2.75;
   supports.add(cradle, rim, socket);
 
-  const waves = Array.from({length: extreme ? 4 : 2}, () => radiantSheet(5, 2));
+  const waves = Array.from({ length: settings.waves }, () => radiantSheet(5, 2));
   for (const wave of waves) wave.position.z = -.34;
   reactor.add(haze, core, shell, corona, ...extraLayers, particles, thunder.lines, rings, supports, ...waves);
 
   function update(time: number, power: number, gather: number, pixel: number, shock: number, home: boolean) {
     reactor.visible = power > .008;
     if (!reactor.visible) return;
-    for (const layer of [core, shell, corona, ...extraLayers]) {
+    for (const layer of layers) {
       layer.material.uniforms.time.value = time;
       layer.material.uniforms.power.value = power;
     }
@@ -149,7 +157,7 @@ function reactorModel(high: boolean, extreme: boolean) {
     trimMaterial.opacity = power * .86;
     supports.visible = home || power > .66;
     for (let i = 0; i < waves.length; i++) {
-      const spread = home ? (time * .21 + i * (extreme ? .25 : .52)) % 1 : clamp(shock + i * .17, 0, 1);
+      const spread = home ? (time * .21 + i * (waves.length === 2 ? .52 : 1 / waves.length)) % 1 : clamp(shock + i * .17, 0, 1);
       const wave = waves[i];
       wave.scale.setScalar(1.14 + spread * (home ? 1.6 : 3.5));
       wave.material.uniforms.energy.value = (home ? .17 : .88 * Math.min(1, shock * 12)) * Math.sin(spread * Math.PI) * power;
@@ -222,7 +230,8 @@ async function emblemModel(signal: AbortSignal, high: boolean) {
     });
     const vertices = geometry.getAttribute('position');
     const normals = geometry.getAttribute('normal');
-    const partitions = new Map<string, { positions: number[]; normals: number[]; material: THREE.Material }>();
+    const uv = geometry.getAttribute('uv');
+    const partitions = new Map<string, { positions: number[]; normals: number[]; uvs: number[]; material: THREE.Material }>();
     for (const section of geometry.groups) {
       for (let i = section.start; i < section.start + section.count; i += 3) {
         const x = (vertices.getX(i) + vertices.getX(i + 1) + vertices.getX(i + 2)) / 3;
@@ -230,12 +239,13 @@ async function emblemModel(signal: AbortSignal, high: boolean) {
         const key = `${Math.floor(x / 12)}:${Math.floor(y / 12)}:${section.materialIndex}`;
         let part = partitions.get(key);
         if (!part) {
-          part = { positions: [], normals: [], material: section.materialIndex === 0 ? highlights[index] ?? highlights[0] : edge };
+          part = { positions: [], normals: [], uvs: [], material: section.materialIndex === 0 ? highlights[index] ?? highlights[0] : edge };
           partitions.set(key, part);
         }
         for (let j = i; j < i + 3; j++) {
           part.positions.push(vertices.getX(j), vertices.getY(j), vertices.getZ(j));
           part.normals.push(normals.getX(j), normals.getY(j), normals.getZ(j));
+          part.uvs.push(uv.getX(j), uv.getY(j));
         }
       }
     }
@@ -244,6 +254,8 @@ async function emblemModel(signal: AbortSignal, high: boolean) {
       const piece = new THREE.BufferGeometry();
       piece.setAttribute('position', new THREE.Float32BufferAttribute(part.positions, 3));
       piece.setAttribute('normal', new THREE.Float32BufferAttribute(part.normals, 3));
+      // The logo's anisotropic metal shader derives its tangent frame from these UVs.
+      piece.setAttribute('uv', new THREE.Float32BufferAttribute(part.uvs, 2));
       piece.computeBoundingBox();
       const target = piece.boundingBox!.getCenter(new THREE.Vector3());
       piece.translate(-target.x, -target.y, -target.z);
@@ -303,12 +315,12 @@ export function webglAvailable() {
   return typeof window !== 'undefined' && !!window.WebGL2RenderingContext;
 }
 
-export async function createVerseScene({ tier, signal, onFrame, onContextLost }: SceneOptions) {
-  const extreme = tier === 'extreme';
-  const high = tier !== 'lite';
-  const emblem = await emblemModel(signal, high);
+export async function createVerseScene({ tier, includeIntro, signal, onFrame, onSlow, onContextLost }: SceneOptions) {
+  const settings = QUALITY[tier];
+  const high = tier !== 'low';
+  const emblem = includeIntro ? await emblemModel(signal, high) : null;
   const scene = new THREE.Scene();
-  scene.add(emblem.group);
+  if (emblem) scene.add(emblem.group);
   if (signal.aborted) { disposeScene(scene); throw signal.reason; }
   let renderer: THREE.WebGLRenderer;
   try {
@@ -331,22 +343,29 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   scene.fog = fog;
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, .07, .1, 60, { size: high ? 128 : 64 });
+  const environment = pmrem.fromScene(room, .07, .1, 60, { size: settings.reflections });
   room.dispose();
   pmrem.dispose();
   scene.environment = environment.texture;
   scene.environmentIntensity = .7;
   const lights = illuminate(scene);
-  const tunnel = tunnelModel(high);
-  const tunnelSparks = energyParticles(high ? 1700 : 610, true);
-  const tunnelThunder = lightningField(high ? 17 : 8, true);
-  tunnel.add(tunnelSparks, tunnelThunder.lines);
-  const reactor = reactorModel(high, extreme);
-  const portal = portalModel(high);
-  scene.add(tunnel, reactor.reactor, portal.portal);
+  const reactor = reactorModel(tier);
+  scene.add(reactor.reactor);
+
+  function buildIntro(logo: NonNullable<typeof emblem>) {
+    const tunnel = tunnelModel(high);
+    const tunnelSparks = energyParticles(high ? 1700 : 610, true);
+    const tunnelThunder = lightningField(high ? 17 : 8, true);
+    tunnel.add(tunnelSparks, tunnelThunder.lines);
+    const portal = portalModel(high);
+    scene.add(tunnel, portal.portal);
+    return { tunnel, tunnelSparks, tunnelThunder, portal, emblem: logo };
+  }
+
+  let intro = emblem ? buildIntro(emblem) : null;
 
   const composer = high ? new EffectComposer(renderer) : null;
-  const bloom = high ? new UnrealBloomPass(new THREE.Vector2(1, 1), extreme ? 1.22 : 1.03, extreme ? .78 : .68, .69) : null;
+  const bloom = settings.bloom && new UnrealBloomPass(new THREE.Vector2(1, 1), settings.bloom[0], settings.bloom[1], settings.bloom[2]);
   const output = composer ? new OutputPass() : null;
   if (composer && bloom && output) {
     composer.addPass(new RenderPass(scene, camera));
@@ -358,6 +377,10 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   let running = false;
   let disposed = false;
   let last = 0;
+  let nextFrame = 0;
+  let sampleStart = 0;
+  let sampledFrames = 0;
+  let slowWindows = 0;
   let elapsed = 0;
   let mode: SceneMode = 'intro';
   let pixel = 1;
@@ -369,8 +392,8 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
     if (!host || disposed) return;
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
-    const budget = extreme ? 3700000 : high ? 1980000 : 790000;
-    pixel = Math.min(window.devicePixelRatio || 1, extreme ? 2 : high ? 1.5 : 1.05, Math.sqrt(budget / (width * height)));
+    pixel = Math.min((window.devicePixelRatio || 1) * (tier === 'max' ? 1.15 : 1), settings.pixelRatio,
+      Math.sqrt(settings.pixelBudget / (width * height)));
     renderer.setPixelRatio(pixel);
     renderer.setSize(width, height, false);
     composer?.setPixelRatio(pixel);
@@ -381,6 +404,8 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   }
 
   function cinematic(time: number) {
+    if (!intro) return;
+    const { tunnel, tunnelThunder, tunnelSparks, emblem, portal } = intro;
     const intoTunnel = Math.pow(clamp(time / 2, 0, 1), 1.48);
     const arrival = stage(time, 1.92, 3.95);
     const assemble = stage(time, 3.9, 5.92);
@@ -414,9 +439,6 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   }
 
   function idle(time: number) {
-    tunnel.visible = false;
-    emblem.group.visible = false;
-    portal.portal.visible = false;
     scene.background = background.setRGB(.008, .018, .038);
     fog.density = .009;
     const drift = time * .25;
@@ -425,22 +447,39 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
     camera.lookAt(cameraAim);
     lights.cameraLight.intensity = 0;
     lights.engine.intensity = 91 + 16 * Math.sin(time * 1.6);
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = .94;
     reactor.update(time + 3.5, 1, .92, pixel, 0, true);
   }
 
   function render(now: number) {
     frame = 0;
     if (!running || disposed) return;
-    const interval = 1000 / (extreme || (mode === 'intro' && high) ? 60 : high ? 40 : 27);
-    if (!last || now - last >= interval - 2) {
-      elapsed += last ? Math.min(.18, (now - last) / 1000) : 0;
+    const interval = 1000 / (mode === 'intro' ? settings.introFps : settings.fps);
+    if (now >= nextFrame - .7) {
+      elapsed += last ? (now - last) / 1000 : 0;
+      nextFrame = nextFrame && now - nextFrame < interval ? nextFrame + interval : now + interval;
       last = now;
       if (mode === 'intro') cinematic(elapsed);
       else idle(elapsed);
-      if (composer) composer.render();
-      else renderer.render(scene, camera);
+      try {
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
+      } catch {
+        onContextLost();
+        return;
+      }
       if (mode === 'intro') onFrame(elapsed);
+      else {
+        if (!sampleStart) sampleStart = now;
+        sampledFrames++;
+        if (now - sampleStart >= 3500) {
+          const fps = sampledFrames * 1000 / (now - sampleStart);
+          slowWindows = fps < Math.min(60, settings.fps) * .52 ? slowWindows + 1 : 0;
+          if (slowWindows === 2) onSlow();
+          sampleStart = now;
+          sampledFrames = 0;
+        }
+      }
     }
     if (running && !disposed && !frame) frame = requestAnimationFrame(render);
   }
@@ -448,8 +487,19 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   return {
     attach(nextHost: HTMLDivElement, nextMode: SceneMode, introTime: number) {
       host = nextHost;
-      if (mode !== nextMode || !renderer.domElement.isConnected) { elapsed = nextMode === 'intro' ? introTime : 0; last = 0; }
+      if (mode !== nextMode || !renderer.domElement.isConnected) { elapsed = nextMode === 'intro' ? introTime : 0; last = nextFrame = 0; }
       mode = nextMode;
+      if (mode === 'reactor' && intro) {
+        for (const object of [intro.tunnel, intro.emblem.group, intro.portal.portal]) {
+          scene.remove(object);
+          disposeScene(object);
+        }
+        intro = null;
+      }
+      if (bloom && settings.bloom) {
+        bloom.strength = settings.bloom[0] * (mode === 'reactor' ? .69 : 1);
+        bloom.radius = settings.bloom[1] * (mode === 'reactor' ? .82 : 1);
+      }
       nextHost.appendChild(renderer.domElement);
       resize.disconnect();
       resize.observe(nextHost);
@@ -458,7 +508,7 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
     run(enabled: boolean) {
       if (disposed || running === enabled) return;
       running = enabled;
-      last = 0;
+      last = nextFrame = sampleStart = sampledFrames = slowWindows = 0;
       if (enabled) frame = requestAnimationFrame(render);
       else { cancelAnimationFrame(frame); frame = 0; }
     },
@@ -481,7 +531,7 @@ export async function createVerseScene({ tier, signal, onFrame, onContextLost }:
   };
 }
 
-function disposeScene(scene: THREE.Scene) {
+function disposeScene(scene: THREE.Object3D) {
   const geometry = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   scene.traverse(child => {

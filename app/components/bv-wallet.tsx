@@ -50,7 +50,7 @@ export default function BvWallet({ player, balance }: { player: string; balance:
         <h3>BV COIN WALLET</h3>
         <strong aria-live="polite">{balance === null ? 'Balance unavailable' : coinLabel(balance)}</strong>
       </div>
-      <p>BV Coins are free community points with no cash value.</p>
+      <p>BV Coins are used to join matches. They cannot be withdrawn, transferred or exchanged for cash.</p>
       <h4>Transaction history</h4>
       {error && <p role="status">{error}</p>}
       {!rows && !error && <p>Loading coin history…</p>}

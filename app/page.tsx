@@ -308,6 +308,7 @@ export default function Home() {
 
         <div className="bv-nav-actions">
           <a href="/community">Community Hub</a>
+          {user && <a className="bv-coin-pill" href="/add-coins">+ ADD BV COINS</a>}
           <a className="bv-coin-pill" href={user ? '#wallet' : '#account'}>
             {user && balance !== null ? coinLabel(balance) : 'Player account'}
           </a>
@@ -627,7 +628,7 @@ export default function Home() {
                           {r.status.replace(/_/g, ' ')}
                         </b>
 
-                        {r.status === 'pending_payment' && (
+                        {false && r.status === 'pending_payment' && (
                           <button
                             className="outline"
                             style={{ marginTop: 10 }}

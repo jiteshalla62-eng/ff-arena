@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import BvAdmin from '../components/bv-admin';
+import BvCoinRequests from '../components/bv-coin-requests';
 
 type T = {
   id: string;
@@ -43,7 +44,7 @@ export default function Admin() {
   const [title, setTitle] = useState('');
   const [mode, setMode] = useState('Squad');
   const [map, setMap] = useState('Bermuda');
-  const [fee, setFee] = useState('50');
+  const [fee, setFee] = useState('0');
   const [coinCost, setCoinCost] = useState('0');
   const [prize, setPrize] = useState('1000');
   const [date, setDate] = useState('');
@@ -344,16 +345,7 @@ export default function Admin() {
               />
             </label>
 
-            <label>
-              Entry fee (₹)
-
-              <input
-                type="number"
-                min="0"
-                value={fee}
-                onChange={e => setFee(e.target.value)}
-              />
-            </label>
+            
 
             {Number(fee) === 0 && <label>
               BV Coins required
@@ -415,7 +407,7 @@ export default function Admin() {
         </div>
 
         <BvAdmin tournaments={tournaments} onTournamentChanged={load} />
-
+<BvCoinRequests />
         <div
           style={{
             display: 'flex',

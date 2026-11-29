@@ -41,6 +41,7 @@ export type PublicData = {
 
 export type AccountData = {
   player: string;
+  available: { registrations: boolean; rooms: boolean; profile: boolean };
   balance: number | null;
   paid: Registration[];
   free: FreeEntry[];
@@ -55,8 +56,10 @@ const emptyPublic: PublicData = { tournaments: [], freeCounts: [], matches: [], 
 export function usePortalData() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [publicData, setPublicData] = useState(emptyPublic);
+  const [publicAvailable, setPublicAvailable] = useState({ schedule: false, catalog: false, scores: false, news: false });
   const [privateData, setPrivateData] = useState<AccountData | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [latency, setLatency] = useState<number | null>(null);
   const [error, setError] = useState('');
   const version = useRef(0);
 
@@ -73,8 +76,12 @@ export function usePortalData() {
         if (!player) setPrivateData(null);
       }
 
+      const catalogStart = performance.now();
       const publicRequest = Promise.all([
-        db.from('tournaments').select('*').eq('is_published', true).order('starts_at'),
+        db.from('tournaments').select('*').eq('is_published', true).order('starts_at').then(result => {
+          if (request === version.current) setLatency(result.error ? null : Math.round(performance.now() - catalogStart));
+          return result;
+        }),
         db.rpc('bv_match_counts', { p_source: 'tournament' }),
         ...communityPublicData(db),
       ]).then(([tournaments, freeCounts, matches, scores, news, counts]) => {
@@ -87,6 +94,8 @@ export function usePortalData() {
           scores: scores.data ?? previous.scores,
           news: news.data ?? previous.news,
         }));
+        const schedule = !tournaments.error && !matches.error;
+        setPublicAvailable({ schedule, catalog: schedule && !freeCounts.error && !counts.error, scores: !scores.error, news: !news.error });
         setLoaded(true);
         if (!authError || authError.name === 'AuthSessionMissingError') {
           setError([tournaments, matches, scores, news].some(result => result.error)
@@ -111,6 +120,7 @@ export function usePortalData() {
           const current = previous?.player === id ? previous : null;
           return {
             player: id, balance,
+            available: { registrations: !free.error && !entries.error, rooms: !rooms.error && !tournamentRooms.error, profile: !profile.error },
             paid: paid.data?.map(({ id, status, tournament_id, tournaments, slot_number }) => ({
               id, status, tournament_id, tournaments: Array.isArray(tournaments) ? tournaments[0] : tournaments, slot_number,
             })) ?? current?.paid ?? [],
@@ -126,6 +136,7 @@ export function usePortalData() {
     } catch {
       if (request !== version.current) return;
       setError('Portal data is temporarily unavailable.');
+      setLatency(null);
       setLoaded(true);
     }
   }, []);
@@ -134,8 +145,10 @@ export function usePortalData() {
     void refresh();
     let authTimer: number | undefined;
     let unsubscribe: (() => void) | undefined;
+    let detachNews: (() => void) | undefined;
     try {
-      const { data: { subscription } } = supabase().auth.onAuthStateChange((event, session) => {
+      const client = supabase();
+      const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
         if (event === 'TOKEN_REFRESHED') return;
         version.current++;
         setUser(session?.user ?? null);
@@ -145,6 +158,10 @@ export function usePortalData() {
         authTimer = window.setTimeout(() => void refresh(), 0);
       });
       unsubscribe = () => subscription.unsubscribe();
+      const news = client.channel('bv2-host-announcements').on('postgres_changes', { event: '*', schema: 'public', table: 'bv_community_announcements' }, () => {
+        if (!document.hidden) void refresh();
+      }).subscribe();
+      detachNews = () => { void client.removeChannel(news); };
     } catch {}
 
     const poll = window.setInterval(() => { if (!document.hidden) void refresh(); }, 8000);
@@ -153,6 +170,7 @@ export function usePortalData() {
     return () => {
       version.current++;
       unsubscribe?.();
+      detachNews?.();
       window.clearTimeout(authTimer);
       window.clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -165,5 +183,5 @@ export function usePortalData() {
   }
 
   const account = user && privateData?.player === user.id ? privateData : null;
-  return { user, account, publicData, loaded, error, refresh, patchAccount };
+  return { user, account, publicData, publicAvailable, loaded, latency, error, refresh, patchAccount };
 }

@@ -12,8 +12,19 @@ import { useAnnouncements } from './use-announcements';
 import { usePortalData } from './use-portal-data';
 import { portalMatches, portalRegistrations, type PortalRegistration } from './portal-matches';
 import VerseExperience from './verse-effects/experience';
-import { SlotShockwave } from './verse-effects/guidance';
+import { SlotShockwave, type GuidanceTarget } from './verse-effects/guidance';
 import { playerGuidance, type PortalTab } from './verse-effects/player-guidance';
+import type { VerseAction } from './verse-ai/engine';
+import { verseActionPreview, versePortalData } from './verse-ai/portal';
+import { HallOfFame, IdentityPanel } from './living/identity-panel';
+import { BADGES, RANKS, type Identity, type ReactorTheme } from './living/identity';
+import { useIdentity } from './living/use-identity';
+import { CommandCenter, MatchCalendar } from './living/match-center';
+import { useMatchCommand } from './living/matches';
+import { useLocalPreference } from './use-local-preference';
+import { useSquad } from './living/community-data';
+import { PlayerResultForm, SquadPanel } from './living/community-panel';
+import { NotificationCenter, useLivingNotifications } from './living/notifications';
 import './portal.css';
 
 const tabs: { id: PortalTab; label: string }[] = [
@@ -53,9 +64,13 @@ function PlayerFields({ profile, update, guided, paid = false, requireUid = true
 
 export default function Home() {
   const router = useRouter();
-  const { user, account, publicData, loaded, error, refresh, patchAccount } = usePortalData();
+  const { user, account, publicData, publicAvailable, loaded, latency, error, refresh, patchAccount } = usePortalData();
   const { tournaments, scores, news } = publicData;
   const playerId = user?.id ?? null;
+  const { identity, identityLoaded, saveIdentity, reloadIdentity } = useIdentity(playerId);
+  const { squadState, squadLoaded, refreshSquad } = useSquad(playerId);
+  const { commands, commandAvailable } = useMatchCommand();
+  const [reminders, setReminders] = useLocalPreference(`bv2-reminders:${playerId ?? 'guest'}`, 'off');
   const balance = account?.balance ?? null;
   const [tab, setTab] = useState<PortalTab>('home');
   const [graphicsHost, setGraphicsHost] = useState<HTMLDivElement | null>(null);
@@ -78,15 +93,25 @@ export default function Home() {
   const announced = useRef(new Set<string>());
   const [announcementPulse, setAnnouncementPulse] = useState('');
   const [balancePulse, setBalancePulse] = useState(false);
+  const [assistantPreview, setAssistantPreview] = useState<VerseAction | null>(null);
+  const [assistantDestination, setAssistantDestination] = useState<VerseAction | null>(null);
+  const [themePreview, setThemePreview] = useState<ReactorTheme | null>(null);
+  const [celebration, setCelebration] = useState<{ title: string; mark: string; kind: 'rank' | 'achievement' } | null>(null);
+  const [victoryPulse, setVictoryPulse] = useState('');
+  const previousIdentity = useRef<Identity | null>(null);
+  const focusedDestination = useRef<VerseAction | null>(null);
   const { unread, markRead } = useAnnouncements(news, playerId);
   const lowBalance = balance !== null && balance < 10;
 
   useEffect(() => {
     function sync() {
       const hash = window.location.hash.slice(1);
-      const next = hash === 'matches' || hash === 'register' ? 'tournaments' : hash === 'account' || hash === 'wallet' ? 'profile' :
+      const invite = hash.startsWith('squad-invite=');
+      const next = hash === 'matches' || hash === 'register' ? 'tournaments' : hash === 'account' || hash === 'wallet' || invite ? 'profile' :
         tabs.find(tab => tab.id === hash)?.id ?? 'home';
       setTab(next);
+      setAssistantPreview(null);
+      setAssistantDestination(invite ? { kind: 'section', section: 'squad' } : null);
       if (hash === 'register') setRegistrationOpen(true);
       walletRequested.current = hash === 'wallet';
     }
@@ -106,7 +131,36 @@ export default function Home() {
     setSlotAction(null);
     setPassword('');
     setExpandedNews(null);
+    setAssistantPreview(null);
+    setAssistantDestination(null);
+    setThemePreview(null);
+    setCelebration(null);
+    setVictoryPulse('');
+    previousIdentity.current = null;
   }, [playerId]);
+
+  useEffect(() => {
+    if (!identity) return;
+    const before = previousIdentity.current;
+    previousIdentity.current = identity;
+    if (!before) return;
+    if (identity.wins > before.wins) setVictoryPulse(`${identity.public_code}:${identity.wins}`);
+    const unlocked = identity.achievements.find(item => item.unlocked_at && !before.achievements.find(old => old.id === item.id)?.unlocked_at);
+    if (identity.rank !== before.rank) setCelebration({ title: identity.rank, mark: RANKS[identity.rank][0], kind: 'rank' });
+    else if (unlocked) setCelebration({ title: unlocked.title, mark: BADGES[unlocked.id], kind: 'achievement' });
+  }, [identity]);
+
+  useEffect(() => {
+    if (!themePreview) return;
+    const timer = window.setTimeout(() => setThemePreview(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [themePreview]);
+
+  useEffect(() => {
+    if (!celebration) return;
+    const timer = window.setTimeout(() => setCelebration(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [celebration]);
 
   useEffect(() => {
     if (!account || !user || initializedProfile.current === account.player) return;
@@ -127,7 +181,7 @@ export default function Home() {
     const fresh = unread.filter(item => !announced.current.has(item.id));
     if (!fresh.length) return;
     for (const item of fresh) announced.current.add(item.id);
-    setAnnouncementPulse(fresh[0].id);
+    setAnnouncementPulse((fresh.find(item => item.important) ?? fresh[0]).id);
   }, [unread]);
 
   useEffect(() => {
@@ -165,13 +219,92 @@ export default function Home() {
     selectedEligible, hasEligible: !!suggested || selectedEligible, missingName: !validName, missingUid: !validUid, loading: busy,
   });
   const upcoming = [...openMatches].sort((a, b) => Date.parse(a.starts) - Date.parse(b.starts))[0];
+  const assistantData = versePortalData({ signedIn: user === undefined ? undefined : !!user, loaded, available: publicAvailable,
+    publicData, account, catalog, registrations: freeRegistrations, unread: unread.length });
+  const feed = useLivingNotifications({ player: playerId, news, unread, identity, squad: squadState, entries: assistantData.player?.entries ?? [],
+    reminders: reminders === 'on', markHost: markRead });
+  const importantPulse = !feed.muted.has('host') && unread.some(item => item.important && item.id === announcementPulse) ? announcementPulse : '';
+  const inLiveMatch = !!user && tab === 'lobby' && freeRegistrations.some(entry => entry.status === 'approved' && !entry.cancelled && entry.slot !== null && commands[entry.id]?.status === 'live');
+  const progressionCatalog = catalog.filter(
+    match => match.cash === 0 && match.cost === 0 &&
+    Number(match.prize ?? 0) === 0
+  );
+  const resultMatches = tab === 'lobby' ? progressionCatalog.filter(match => !match.cancelled && Date.parse(match.starts) <= Date.now() &&
+    freeRegistrations.some(entry => entry.id === match.key && entry.status === 'approved' && entry.slot !== null)) : [];
+  const lobbyDestination = assistantDestination?.kind === 'lobby' ? assistantDestination : null;
+  const assistantTarget: GuidanceTarget | null = assistantPreview ? verseActionPreview(assistantPreview)
+    : assistantDestination?.kind === 'free' ? 'zero-cost'
+    : assistantDestination?.kind === 'profile' && user ? (!validName ? 'name' : !validUid ? 'uid' : 'save-profile')
+    : lobbyDestination?.entry ? 'assistant-registration'
+    : assistantDestination?.kind === 'section' ? assistantDestination.section
+    : assistantDestination ? verseActionPreview(assistantDestination) : null;
+
+  useEffect(() => {
+    if (!assistantDestination) { focusedDestination.current = null; return; }
+    if (focusedDestination.current === assistantDestination || assistantDestination.kind === 'graphics' || !assistantTarget) return;
+    const frame = window.requestAnimationFrame(() => {
+      const element = document.querySelector<HTMLElement>(`[data-verse-target="${assistantTarget}"]:not(:disabled)`)
+        ?? document.querySelector<HTMLElement>(`[data-verse-target="${verseActionPreview(assistantDestination)}"]`);
+      if (!element) return;
+      focusedDestination.current = assistantDestination;
+      element.focus({ preventScroll: true });
+      element.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [assistantDestination, assistantTarget]);
+
+  useEffect(() => {
+    if (!assistantDestination) return;
+    const timer = window.setTimeout(() => setAssistantDestination(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [assistantDestination]);
 
   function navigate(event: MouseEvent<HTMLAnchorElement>, next: PortalTab, hash: string = next) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
+    setAssistantPreview(null);
+    setAssistantDestination(null);
+    showTab(next, hash);
+  }
+
+  function showTab(next: PortalTab, hash: string = next) {
     if (tab !== next) setNotice('');
     if (window.location.hash !== '#' + hash) window.history.pushState(null, '', '#' + hash);
     setTab(next);
+  }
+
+  function openAssistantAction(action: VerseAction) {
+    setAssistantPreview(null);
+    setAssistantDestination(action);
+    switch (action.kind) {
+      case 'tab':
+        if (action.tab === 'tournaments') { setRegistrationOpen(false); setZeroOnly(false); }
+        if (action.tab === 'lobby') { setSlot(null); setSlotAction(null); }
+        showTab(action.tab);
+        break;
+      case 'free':
+        setRegistrationOpen(false);
+        setZeroOnly(true);
+        showTab('tournaments');
+        break;
+      case 'profile': showTab('profile'); break;
+      case 'wallet': showTab('profile', user ? 'wallet' : 'profile'); break;
+      case 'section':
+        if (action.section === 'calendar') { setRegistrationOpen(false); showTab('tournaments'); }
+        else showTab(action.section === 'hall' ? 'leaderboard' : action.section === 'notifications' ? 'updates' : 'profile');
+        break;
+      case 'lobby':
+        setSlot(null);
+        setSlotAction(null);
+        showTab('lobby');
+        break;
+      case 'graphics': case 'replay': case 'night': case 'preset': break;
+    }
+  }
+
+  function lobbyFocus(entry: string, detail?: 'slot' | 'room') {
+    const active = lobbyDestination?.entry === entry && lobbyDestination?.detail === detail;
+    return active ? { 'data-verse-target': 'assistant-registration', tabIndex: -1 } : {};
   }
 
   function setMatch(key: string) {
@@ -228,7 +361,7 @@ export default function Home() {
       if (error) throw error;
       setNotice('Profile saved.');
       setSuccess('profile-' + Date.now());
-      await refresh();
+      await Promise.all([refresh(), reloadIdentity()]);
     } catch (error) {
       setNotice(messageOf(error, 'Could not save your profile.'));
     } finally {
@@ -300,7 +433,7 @@ export default function Home() {
             {tabs.map(item => <a key={item.id} href={'#' + item.id} aria-current={tab === item.id ? 'page' : undefined}
               data-verse-target={'nav-' + item.id} onClick={event => navigate(event, item.id)}>
               {item.label}
-              {item.id === 'updates' && unread.length > 0 && <span className="portal-unread" aria-label={unread.length + ' unread'}>{unread.length}</span>}
+              {item.id === 'updates' && feed.unread > 0 && <span className="portal-unread" aria-label={feed.unread + ' unread notifications'}>{feed.unread}</span>}
             </a>)}
           </nav>
           <div className="portal-account-actions">
@@ -318,7 +451,15 @@ export default function Home() {
           </div>
         </div>
       </header>
-      <VerseExperience target={target} controls={graphicsHost} />
+      <VerseExperience target={target} assistantTarget={assistantTarget} controls={graphicsHost} assistantData={{ ...assistantData, identity, squad: squadState }}
+        playerId={playerId} onPreview={setAssistantPreview} onNavigate={openAssistantAction} latency={latency} alert={importantPulse}
+        theme={themePreview ?? identity?.reactor ?? 'thunder'} victory={victoryPulse} confirmation={celebration?.title}
+        battle={inLiveMatch} section={tab} celebrationKind={celebration?.kind} />
+      {celebration && <aside className="living-celebration" data-kind={celebration.kind} role="status">
+        <span>{celebration.kind === 'rank' ? 'Rank reached' : 'Achievement unlocked'}</span>
+        <strong>{celebration.mark} {celebration.title}</strong>
+        <button type="button" className="outline" onClick={() => setCelebration(null)}>Skip celebration</button>
+      </aside>}
       <div className="portal-shell">
         <div className="portal-quality-host" ref={setGraphicsHost} />
         {tab === 'home' ? <div key={tab} className="portal-page">
@@ -411,7 +552,7 @@ export default function Home() {
             </>}
           </form> : <section aria-label="Tournament catalog">
             <div className="portal-catalog-tools">
-              <button type="button" className="outline" aria-pressed={zeroOnly} onClick={() => setZeroOnly(!zeroOnly)}>
+              <button type="button" className="outline" data-verse-target="zero-cost" aria-pressed={zeroOnly} onClick={() => setZeroOnly(!zeroOnly)}>
                 Zero-cost matches <span>{zeroCost.length}</span>
               </button>
               {lowBalance && <p>{coinLabel(balance ?? 0)} available. {zeroCost.length > 0 ? 'You can enter a zero-cost match.' : 'There are no open zero-cost matches.'}</p>}
@@ -441,6 +582,13 @@ export default function Home() {
               </p>}
             </div>
           </section>)}
+          {tab === 'tournaments' && !registrationOpen && <div className="living-stack">
+            <CommandCenter catalog={progressionCatalog} commands={commands} commandAvailable={commandAvailable}
+              countsAvailable={publicAvailable.catalog} registrations={freeRegistrations} />
+            <MatchCalendar catalog={progressionCatalog} commands={commands} registrations={freeRegistrations} signedIn={!!user}
+              reminders={reminders === 'on'} toggleReminders={() => setReminders(reminders === 'on' ? 'off' : 'on')}
+              open={key => { setMatch(key); setRegistrationOpen(true); }} />
+          </div>}
 
           {tab === 'leaderboard' && <section className="panel portal-rankings">
             {scores[0] && <p className="portal-standing"><span className="portal-kicker">CURRENT LEADER</span><strong>{scores[0].player_name}</strong><span>{scores[0].points} points</span></p>}
@@ -454,6 +602,7 @@ export default function Home() {
             </div>
             {!scores.length && <p>{loaded ? 'Results will appear after the host publishes them.' : 'Loading results…'}</p>}
           </section>}
+          {tab === 'leaderboard' && <HallOfFame />}
 
           {tab === 'updates' && <section className="portal-updates" aria-label="Announcements">
             {news.map(item => {
@@ -474,6 +623,7 @@ export default function Home() {
             })}
             {!news.length && <p className="empty">{loaded ? 'No announcements yet.' : 'Loading announcements…'}</p>}
           </section>}
+          {tab === 'updates' && <div className="living-stack"><NotificationCenter feed={feed} /></div>}
 
           {tab === 'profile' && <div className="portal-grid profile-grid" id="account">
             <section className="panel portal-form">
@@ -481,9 +631,9 @@ export default function Home() {
               {user === undefined ? <p>Loading account…</p> : user ? <>
                 <p className="muted">Signed in as <strong>{user.email}</strong></p>
                 <form onSubmit={event => { event.preventDefault(); void saveProfile(); }}>
-                  <PlayerFields profile={profile} update={setProfile} requireUid={false} />
+                  <PlayerFields profile={profile} update={setProfile} requireUid={false} guided />
                   <div className="portal-buttons">
-                    <button className="cta" disabled={busy || !account}>Save profile</button>
+                    <button className="cta" data-verse-target="save-profile" disabled={busy || !account}>Save profile</button>
                     <button type="button" className="outline" disabled={busy} onClick={() => void authenticate('signout')}>Sign out</button>
                   </div>
                 </form>
@@ -503,6 +653,9 @@ export default function Home() {
             </section>
             {user && <BvWallet key={user.id} player={user.id} balance={balance} />}
           </div>}
+          {tab === 'profile' && user && <IdentityPanel key={user.id} identity={identity} loaded={identityLoaded} save={saveIdentity}
+            preview={setThemePreview} dismiss={() => setThemePreview(null)} inspect={setCelebration} />}
+          {tab === 'profile' && user && <div className="living-stack"><SquadPanel key={user.id} player={user.id} data={squadState} loaded={squadLoaded} refresh={refreshSquad} /></div>}
 
           {tab === 'lobby' && (!user ? <div className="panel portal-empty-lobby">
             <p>{user === undefined ? 'Loading your account…' : 'Sign in to see your registrations, confirmed slots, and room details.'}</p>
@@ -513,15 +666,16 @@ export default function Home() {
             {freeRegistrations.map(entry => <article className="panel portal-registration" key={entry.id}>
               <h2>{entry.title}</h2>
               <p className="portal-registration-status">{entry.cancelled ? 'Cancelled' : entry.status === 'approved' ? 'Registered' : entry.status === 'rejected' ? 'Declined' : 'Awaiting your confirmation'}</p>
-              {entry.slot !== null && <p className="bv-confirmed">Confirmed slot {entry.slot}</p>}
+              {entry.slot !== null && <p className="bv-confirmed" {...lobbyFocus(entry.id, 'slot')}>Confirmed slot {entry.slot}</p>}
               {entry.status === 'approved' && !entry.cancelled && <>
                 <button type="button" className="outline" data-verse-target={waiting?.id === entry.id ? 'slot' : undefined}
+                  {...(entry.slot === null ? lobbyFocus(entry.id, 'slot') : {})}
                   onClick={() => {
                     setSlotAction(null);
                     setSlot(entry);
                   }}>{entry.slot === null && entry.bookable ? 'Select your slot' : 'View slots'}</button>
-                {entry.room ? <p>Room ID <strong>{entry.room.code}</strong><br />Password <strong>{entry.room.password}</strong></p>
-                  : <p>Waiting for the host to release room details.</p>}
+                {entry.room ? <p {...lobbyFocus(entry.id, 'room')}>Room ID <strong>{entry.room.code}</strong><br />Password <strong>{entry.room.password}</strong></p>
+                  : <p {...lobbyFocus(entry.id, 'room')}>Waiting for the host to release room details.</p>}
               </>}
             </article>)}
             {account?.paid.map(entry => {
@@ -541,6 +695,7 @@ export default function Home() {
             })}
             {!freeRegistrations.length && !account?.paid.length && <p className="empty">{account ? 'Your registrations will appear here.' : 'Loading your registrations…'}</p>}
           </section>)}
+          {tab === 'lobby' && user && !slot && resultMatches.length > 0 && <div className="living-stack"><PlayerResultForm key={user.id} player={user.id} eligible={resultMatches} refresh={reloadIdentity} /></div>}
         </div>}
         <footer className="portal-footer">
           <a className="brand" href="#home" onClick={event => navigate(event, 'home')}>BATTLE_<b>VERSE</b></a>

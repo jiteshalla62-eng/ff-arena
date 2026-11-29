@@ -7,13 +7,26 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { energyParticles, lightningField, plasmaLayer, radiantSheet, seeded } from './energy';
 import { QUALITY, type RenderTier } from './quality';
+import { reactorMode, type ReactorFeedback } from './reactor-feedback';
+import type { ReactorTheme } from '../living/identity';
+import { ENVIRONMENTS } from './appearance';
 
 type SceneMode = 'intro' | 'reactor';
+
+type DockRect = {
+  x: number; y: number;
+  w: number; h: number;
+  W: number; H: number;
+};
+
 type SceneOptions = {
+  onDockFrame: (time: number) => DockRect | null;
   tier: RenderTier;
   includeIntro: boolean;
   signal: AbortSignal;
+  feedback: ReactorFeedback;
   onFrame: (second: number) => void;
+  onFps: (fps: number) => void;
   onSlow: () => void;
   onContextLost: () => void;
 };
@@ -22,6 +35,16 @@ const STATION = -145;
 const TAU = Math.PI * 2;
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 const stage = (time: number, start: number, end: number) => smoothstep(time, start, end);
+
+type ReactorMotion = { wavePhase: number; inward: number; turbulence: number; tint: number; tintColor: THREE.Color; shockProgress: number; gravity: number };
+const themeStyle: Record<ReactorTheme, { color: number; mix: number; speed: number; orbit: number; gravity: number }> = {
+  thunder: { color: 0x55bfff, mix: 0, speed: 1, orbit: .92, gravity: 0 },
+  void: { color: 0x8b3ef5, mix: .88, speed: 1.12, orbit: .93, gravity: 0 },
+  divine: { color: 0xffc14c, mix: .82, speed: .86, orbit: .91, gravity: 0 },
+  singularity: { color: 0x92baff, mix: .67, speed: .68, orbit: .96, gravity: .95 },
+  cosmic: { color: 0x746cff, mix: .58, speed: .81, orbit: .80, gravity: 0 },
+  inferno: { color: 0xff4d1c, mix: .89, speed: 1.24, orbit: .91, gravity: 0 },
+};
 
 function tunnelModel(high: boolean) {
   const tunnel = new THREE.Group();
@@ -99,6 +122,8 @@ function reactorModel(tier: RenderTier) {
     clearcoat: max ? .31 : 0,
   });
   const trimMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.04,.48,1.33), transparent: true, opacity: .68 });
+  const blueEmissive = ringMaterial.emissive.clone();
+  const blueTrim = trimMaterial.color.clone();
   const supports = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x172e46, roughness: .37, metalness: .89 });
   for (let i = 0; i < 3; i++) {
@@ -131,15 +156,21 @@ function reactorModel(tier: RenderTier) {
   supports.add(cradle, rim, socket);
 
   const waves = Array.from({ length: settings.waves }, () => radiantSheet(5, 2));
+  const colored = [...layers, haze, particles, ...waves].map(object => object.material.uniforms);
   for (const wave of waves) wave.position.z = -.34;
   reactor.add(haze, core, shell, corona, ...extraLayers, particles, thunder.lines, rings, supports, ...waves);
 
-  function update(time: number, power: number, gather: number, pixel: number, shock: number, home: boolean) {
+  function update(time: number, power: number, gather: number, pixel: number, shock: number, home: boolean, motion?: ReactorMotion) {
     reactor.visible = power > .008;
     if (!reactor.visible) return;
     for (const layer of layers) {
       layer.material.uniforms.time.value = time;
       layer.material.uniforms.power.value = power;
+      layer.material.uniforms.gravity.value = motion?.gravity ?? 0;
+    }
+    for (const uniforms of colored) {
+      uniforms.tintAmount.value = motion?.tint ?? 0;
+      if (motion) uniforms.energyTint.value.copy(motion.tintColor);
     }
     core.rotation.y = time * .29;
     shell.rotation.set(time * -.12, time * .31, .19);
@@ -151,16 +182,23 @@ function reactorModel(tier: RenderTier) {
     particles.material.uniforms.gather.value = gather;
     particles.material.uniforms.power.value = power * (.86 + shock * .28);
     particles.material.uniforms.pixel.value = pixel;
-    thunder.update(time, power * (.85 + shock * .25));
+    thunder.update(time, power * (.85 + shock * .25 + (motion?.turbulence ?? 0) * .23), 0, motion?.tintColor, motion?.tint);
     rings.rotation.set(.24 + Math.sin(time * .42) * .17, time * .21, .18 + time * .09);
     ringMaterial.emissiveIntensity = .37 + shock * .76;
     trimMaterial.opacity = power * .86;
+    if (motion) {
+      ringMaterial.emissive.copy(blueEmissive).lerp(motion.tintColor, motion.tint);
+      ringMaterial.emissiveIntensity += motion.tint * .52;
+      trimMaterial.color.copy(blueTrim).lerp(motion.tintColor, motion.tint);
+    } else { ringMaterial.emissive.copy(blueEmissive); trimMaterial.color.copy(blueTrim); }
     supports.visible = home || power > .66;
     for (let i = 0; i < waves.length; i++) {
-      const spread = home ? (time * .21 + i * (waves.length === 2 ? .52 : 1 / waves.length)) % 1 : clamp(shock + i * .17, 0, 1);
+      const steady = THREE.MathUtils.euclideanModulo((motion?.wavePhase ?? time * .21) + i * (waves.length === 2 ? .52 : 1 / waves.length), 1);
+      const spread = motion && motion.shockProgress < 1 ? clamp(motion.shockProgress * 1.32 - i * .062, 0, 1)
+        : home ? steady : clamp(shock + i * .17, 0, 1);
       const wave = waves[i];
-      wave.scale.setScalar(1.14 + spread * (home ? 1.6 : 3.5));
-      wave.material.uniforms.energy.value = (home ? .17 : .88 * Math.min(1, shock * 12)) * Math.sin(spread * Math.PI) * power;
+      wave.scale.setScalar(1.14 + spread * (home ? 1.6 + shock * 2 : 3.5));
+      wave.material.uniforms.energy.value = (home ? .17 + shock * .44 + (motion?.inward ?? 0) * .12 : .88 * Math.min(1, shock * 12)) * Math.sin(spread * Math.PI) * power;
       wave.material.uniforms.time.value = time + i;
     }
   }
@@ -280,12 +318,12 @@ async function emblemModel(signal: AbortSignal, high: boolean) {
   group.add(mark);
 
   function update(time: number) {
-    group.visible = time > 3.87 && time < 6.42;
+    group.visible = time > 3.87 && time < 6.95;
     if (!group.visible) return;
-    const depart = stage(time, 5.98, 6.42);
+    const depart = stage(time, 6.05, 6.95);
     group.rotation.set(.082 * Math.sin((time - 4) * 1.7), -.3 + stage(time, 4.05, 5.62) * .37 + depart * .36, -.052 + depart * .2);
     group.scale.setScalar(1 - depart * .91);
-    group.position.z = STATION + 3.38 - depart * 3.4;
+    group.position.set(0, .28, STATION + 3.38 - depart * 3.4);
     edge.emissiveIntensity = .55 + .67 * stage(time, 5.05, 5.71);
     outlineMaterial.opacity = stage(time, 5.25, 5.64) * .86 * (1 - depart);
     for (const shard of shards) {
@@ -315,7 +353,7 @@ export function webglAvailable() {
   return typeof window !== 'undefined' && !!window.WebGL2RenderingContext;
 }
 
-export async function createVerseScene({ tier, includeIntro, signal, onFrame, onSlow, onContextLost }: SceneOptions) {
+export async function createVerseScene({ tier, includeIntro, signal, feedback, onFrame, onDockFrame, onFps, onSlow, onContextLost }: SceneOptions) {
   const settings = QUALITY[tier];
   const high = tier !== 'low';
   const emblem = includeIntro ? await emblemModel(signal, high) : null;
@@ -363,6 +401,7 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
   }
 
   let intro = emblem ? buildIntro(emblem) : null;
+  let confirmationPortal: ReturnType<typeof portalModel> | null = null;
 
   const composer = high ? new EffectComposer(renderer) : null;
   const bloom = settings.bloom && new UnrealBloomPass(new THREE.Vector2(1, 1), settings.bloom[0], settings.bloom[1], settings.bloom[2]);
@@ -380,11 +419,17 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
   let nextFrame = 0;
   let sampleStart = 0;
   let sampledFrames = 0;
+  let hudStart = 0;
+  let hudFrames = 0;
   let slowWindows = 0;
   let elapsed = 0;
   let mode: SceneMode = 'intro';
   let pixel = 1;
   let host: HTMLDivElement | null = null;
+  let reactorTime = 3.5;
+  const reactorMotion: ReactorMotion = { wavePhase: reactorTime * .21, inward: 0, turbulence: 0, tint: 0, tintColor: new THREE.Color(), shockProgress: 1, gravity: 0 };
+  const modeColor = new THREE.Color();
+  const roomTone = new THREE.Color();
   const cameraAim = new THREE.Vector3();
   const resize = new ResizeObserver(size);
 
@@ -403,14 +448,52 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
     camera.updateProjectionMatrix();
   }
 
+
+  const dockMatrix = new THREE.Matrix4();
+  const dockPosition = new THREE.Vector3(0, .45, STATION + 9.75);
+  const dockAim = new THREE.Vector3(0, -.16, STATION);
+  const dockColor = new THREE.Color();
+  const flipAxis = new THREE.Vector3(1, 0, 0);
+  const flip = new THREE.Quaternion();
+
+  function dockProjection(rect: DockRect) {
+    camera.aspect = rect.w / rect.h;
+    camera.fov = THREE.MathUtils.radToDeg(
+      2 * Math.atan(
+        Math.tan(THREE.MathUtils.degToRad(24)) *
+        Math.max(1, .96 / camera.aspect)
+      )
+    );
+    camera.updateProjectionMatrix();
+
+    dockMatrix.set(
+      rect.w / rect.W, 0, 0,
+      (2 * rect.x + rect.w) / rect.W - 1,
+      0, rect.h / rect.H, 0,
+      1 - (2 * rect.y + rect.h) / rect.H,
+      0, 0, 1, 0,
+      0, 0, 0, 1
+    );
+
+    camera.projectionMatrix.premultiply(dockMatrix);
+    camera.projectionMatrixInverse
+      .copy(camera.projectionMatrix).invert();
+  }
+
   function cinematic(time: number) {
     if (!intro) return;
     const { tunnel, tunnelThunder, tunnelSparks, emblem, portal } = intro;
     const intoTunnel = Math.pow(clamp(time / 2, 0, 1), 1.48);
     const arrival = stage(time, 1.92, 3.95);
     const assemble = stage(time, 3.9, 5.92);
-    const cross = Math.pow(clamp((time - 6.07) / 1.93, 0, 1), 1.76);
-    const formingPortal = stage(time, 5.78, 6.82);
+    const cross = 0;
+    const formingPortal = 0;
+
+    const dock = stage(time, 6, 8);
+    const angle = TAU * stage(time, 5.98, 7.85);
+
+    reactor.reactor.rotation.set(angle, 0, 0);
+
     const glow = stage(time, .08, .65);
     tunnel.visible = time < 2.28;
     fog.density = lerp(.039, .009, stage(time, 1.72, 2.42));
@@ -418,8 +501,17 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
     camera.position.set(Math.sin(time * 2.4) * .23 * (1 - arrival) + Math.sin(time * .9) * arrival * .37,
       Math.sin(time * 1.77) * .14 * (1 - arrival) + .22 * arrival, lerp(4.2, STATION + 21, intoTunnel) - arrival * 10.9 - assemble * .88 - cross * 15.85);
     cameraAim.set(Math.sin(time * 1.05) * .2 * (1 - cross), .13 * arrival, camera.position.z - 12);
+    camera.position.lerp(dockPosition, dock);
+    cameraAim.lerp(dockAim, dock);
     camera.lookAt(cameraAim);
     camera.rotateZ(lerp(.07 * Math.sin(time * 1.58), -.023 * Math.sin(time * .71), arrival) + cross * .12);
+    if (dock > 0) {
+      camera.rotateZ(-lerp(
+        .07 * Math.sin(time * 1.58),
+        -.023 * Math.sin(time * .71),
+        arrival
+      ) * dock);
+    }
     lights.cameraLight.position.copy(camera.position);
     lights.cameraLight.position.z -= 4.6;
     lights.cameraLight.intensity = glow * (18 + 26 * Math.pow(.5 + .5 * Math.sin(time * 5.1), 2)) * (1 - arrival);
@@ -431,24 +523,86 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
       tunnelSparks.material.uniforms.pixel.value = pixel;
       tunnelThunder.update(time * 1.3, glow * .9 * (1 - stage(time, 1.77, 2.15)), camera.position.z);
     }
-    reactor.update(time, stage(time, 1.14, 2.79) * (1 - formingPortal) * (1 - .35 * assemble),
-      stage(time, 1.82, 3.64), pixel, clamp((time - 5.22) / .95, 0, 1), false);
+    reactor.update(time, lerp(stage(time, 1.14, 2.79) * (1 - .35 * assemble), 1, dock),
+      lerp(stage(time, 1.82, 3.64), .92, dock),
+      pixel,
+      clamp((time - 5.22) / .95, 0, 1) * (1 - dock),
+      dock > .5);
     emblem.update(time);
+
+    if (emblem.group.visible && dock > 0) {
+      flip.setFromAxisAngle(flipAxis, angle);
+      emblem.group.position.z -= STATION;
+      emblem.group.position.applyQuaternion(flip);
+      emblem.group.position.z += STATION;
+      emblem.group.quaternion.premultiply(flip);
+    }
+
     portal.update(time, formingPortal);
-    renderer.toneMappingExposure = glow * lerp(.9, 1.08, arrival);
+
+    dockColor.setRGB(.008, .018, .038);
+
+    if (feedback.environment !== 'thunder') {
+      dockColor.lerp(
+        roomTone.setHex(ENVIRONMENTS[feedback.environment].color),
+        .66
+      );
+    }
+
+    background.lerp(dockColor, dock);
+    renderer.toneMappingExposure = lerp(
+      glow * lerp(.9, 1.08, arrival),
+      feedback.night ? .66 : .94,
+      dock
+    );
+    lights.engine.intensity = lerp(
+      lights.engine.intensity, 91, dock
+    );
   }
 
-  function idle(time: number) {
+  function idle(time: number, now: number, delta: number) {
     scene.background = background.setRGB(.008, .018, .038);
+    if (feedback.environment !== 'thunder') background.lerp(roomTone.setHex(ENVIRONMENTS[feedback.environment].color), .66);
     fog.density = .009;
     const drift = time * .25;
     camera.position.set(Math.sin(drift) * 1.09, .45 + Math.sin(drift * .83) * .3, STATION + 9.75);
     cameraAim.set(0, -.16, STATION);
     camera.lookAt(cameraAim);
     lights.cameraLight.intensity = 0;
-    lights.engine.intensity = 91 + 16 * Math.sin(time * 1.6);
-    renderer.toneMappingExposure = .94;
-    reactor.update(time + 3.5, 1, .92, pixel, 0, true);
+    const operation = reactorMode(feedback, now);
+    const theme = themeStyle[feedback.theme];
+    const mix = 1 - Math.exp(-delta * 7.5);
+    reactorMotion.inward = lerp(reactorMotion.inward, operation === 'listening' ? 1 : 0, mix);
+    reactorMotion.turbulence = lerp(reactorMotion.turbulence, operation === 'thinking' ? 1 : 0, mix);
+    const alarm = operation === 'error' || operation === 'alert';
+    const alarmAge = (now - (operation === 'alert' ? feedback.alertAt : feedback.changedAt)) / 850;
+    const color = alarm ? 0xff931c : operation === 'battle' ? 0xff5931 : operation === 'victory' ? 0xffd565 : operation === 'responding' ? 0x795bff : theme.color;
+    reactorMotion.tintColor.lerp(modeColor.setHex(color), mix);
+    const accent = alarm ? Math.sin(clamp(alarmAge, 0, 1) * Math.PI) * .72
+      : operation === 'battle' ? .42 : operation === 'victory' ? .8 : operation === 'responding' ? Math.max(.23, theme.mix * .8) : theme.mix;
+    reactorMotion.tint = lerp(reactorMotion.tint, accent, mix);
+    reactorMotion.gravity = lerp(reactorMotion.gravity, theme.gravity, mix);
+    reactorMotion.wavePhase += delta * lerp(.21, -.39, reactorMotion.inward);
+    reactorTime += delta * ((feedback.night ? .65 : 1) * theme.speed + reactorMotion.turbulence * .81);
+    const shockAge = clamp((now - (operation === 'victory' ? feedback.victoryAt : feedback.shockAt)) / 740, 0, 1);
+    reactorMotion.shockProgress = shockAge;
+    const shock = Math.sin(Math.PI * shockAge) * (1 - .42 * shockAge);
+    const speech = clamp(1 - (now - feedback.speechAt) / 220, 0, 1);
+    const rhythm = feedback.state === 'responding' ? .12 * (1 + Math.sin((now - feedback.changedAt) * .013)) : 0;
+    const pulse = Math.max(rhythm, speech * .33);
+    const power = 1 + shock * .31 + pulse * .36;
+    const age = (now - feedback.registrationAt) / 1000;
+    const confirmation = age >= 0 && age < 2.8 ? stage(age, .12, .92) * (1 - stage(age, 1.8, 2.8)) : 0;
+    if (confirmation && !confirmationPortal) {
+      confirmationPortal = portalModel(high);
+      confirmationPortal.portal.position.z = STATION + .15;
+      confirmationPortal.portal.scale.setScalar(.73);
+      scene.add(confirmationPortal.portal);
+    }
+    if (confirmationPortal) confirmationPortal.update(time, confirmation * .62);
+    lights.engine.intensity = 91 + 16 * Math.sin(time * 1.6) + shock * 33 + pulse * 19 + confirmation * 24;
+    renderer.toneMappingExposure = lerp(renderer.toneMappingExposure, (feedback.night ? .66 : .94) + shock * .1 + pulse * .08, mix);
+    reactor.update(reactorTime, power + confirmation * .19, theme.orbit + reactorMotion.inward * (1 - theme.orbit), pixel, shock, true, reactorMotion);
   }
 
   function render(now: number) {
@@ -456,11 +610,16 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
     if (!running || disposed) return;
     const interval = 1000 / (mode === 'intro' ? settings.introFps : settings.fps);
     if (now >= nextFrame - .7) {
-      elapsed += last ? (now - last) / 1000 : 0;
+      const delta = last ? (now - last) / 1000 : 0;
+      elapsed += delta;
       nextFrame = nextFrame && now - nextFrame < interval ? nextFrame + interval : now + interval;
       last = now;
-      if (mode === 'intro') cinematic(elapsed);
-      else idle(elapsed);
+      if (mode === 'intro') {
+        const rect = onDockFrame(elapsed);
+        if (rect) dockProjection(rect);
+        cinematic(Math.min(elapsed, 8));
+      }
+      else idle(elapsed, now, Math.min(delta, .1));
       try {
         if (composer) composer.render();
         else renderer.render(scene, camera);
@@ -470,6 +629,13 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
       }
       if (mode === 'intro') onFrame(elapsed);
       else {
+        if (!hudStart) hudStart = now;
+        if (now - hudStart >= 900) {
+          onFps(Math.round(hudFrames * 1000 / (now - hudStart)));
+          hudStart = now;
+          hudFrames = 0;
+        }
+        hudFrames++;
         if (!sampleStart) sampleStart = now;
         sampledFrames++;
         if (now - sampleStart >= 3500) {
@@ -485,10 +651,24 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
   }
 
   return {
+    async prepareReplay() {
+      if (disposed || intro) return !disposed;
+      const logo = await emblemModel(signal, high);
+      if (disposed || signal.aborted) { disposeScene(logo.group); return false; }
+      scene.add(logo.group);
+      intro = buildIntro(logo);
+      return true;
+    },
     attach(nextHost: HTMLDivElement, nextMode: SceneMode, introTime: number) {
       host = nextHost;
       if (mode !== nextMode || !renderer.domElement.isConnected) { elapsed = nextMode === 'intro' ? introTime : 0; last = nextFrame = 0; }
+
       mode = nextMode;
+      reactor.reactor.rotation.set(0, 0, 0);
+      if (mode === 'reactor' && introTime >= 8) {
+        reactorTime = 8;
+      }
+      if (mode === 'intro' && confirmationPortal) confirmationPortal.portal.visible = false;
       if (mode === 'reactor' && intro) {
         for (const object of [intro.tunnel, intro.emblem.group, intro.portal.portal]) {
           scene.remove(object);
@@ -504,11 +684,17 @@ export async function createVerseScene({ tier, includeIntro, signal, onFrame, on
       resize.disconnect();
       resize.observe(nextHost);
       size();
+
+      if (mode === 'reactor') {
+        idle(0, performance.now(), 0);
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
+      }
     },
     run(enabled: boolean) {
       if (disposed || running === enabled) return;
       running = enabled;
-      last = nextFrame = sampleStart = sampledFrames = slowWindows = 0;
+      last = nextFrame = sampleStart = sampledFrames = slowWindows = hudStart = hudFrames = 0;
       if (enabled) frame = requestAnimationFrame(render);
       else { cancelAnimationFrame(frame); frame = 0; }
     },

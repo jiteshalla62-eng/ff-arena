@@ -6,7 +6,7 @@ export type CommunityMatch = { id: string; title: string; starts_at: string; mod
 export type CommunityEntry = { id: string; match_id: string; user_id: string; nickname: string; game_uid: string | null; status: string; slot_number: number | null };
 export type CommunityRoom = { match_id: string; room_code: string; room_password: string };
 export type Score = { id: string; player_name: string; matches: number; wins: number; eliminations: number; points: number };
-export type Announcement = { id: string; title: string; body: string; created_at: string };
+export type Announcement = { id: string; title: string; body: string; created_at: string; important?: boolean };
 export type PlayerProfile = { nickname: string; team: string; game_uid: string };
 
 export function communityPublicData(db: Database) {

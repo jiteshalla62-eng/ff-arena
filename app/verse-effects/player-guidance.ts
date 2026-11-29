@@ -9,7 +9,7 @@ type GuidanceState = {
   viewingUnread: boolean;
   balancePulse: boolean;
   selectingSlot: boolean;
-  slotAction: 'seat' | 'confirm-slot' | null;
+  slotAction: 'seat' | 'confirm-slot' | 'confirmed-seat' | null;
   needsSlot: boolean;
   selectedEligible: boolean;
   hasEligible: boolean;
@@ -19,6 +19,7 @@ type GuidanceState = {
 };
 
 export function playerGuidance(state: GuidanceState): GuidanceTarget | null {
+  if (state.authenticated && state.tab === 'lobby' && state.selectingSlot && state.slotAction === 'confirmed-seat') return 'confirmed-seat';
   if (state.tab === 'updates' && state.viewingUnread) return 'announcement';
   if (state.announcementPulse && state.tab !== 'updates') return 'nav-updates';
   if (state.authenticated === null) return null;

@@ -22,6 +22,8 @@ export function portalMatches({ tournaments, freeCounts, matches, counts }: Publ
         id: t.id, key: 'tournament:' + t.id, source: 'tournament' as const, title: t.title, mode: t.mode, starts: t.starts_at,
         cash: t.entry_fee, cost: t.bv_coin_cost ?? 0, slots: t.slots_total, map: t.map_name, prize: t.prize_pool,
         occupied: t.entry_fee === 0 ? (count?.occupied ?? 0) : t.slots_filled,
+        registered: t.entry_fee === 0 ? (count?.registered ?? 0) : null,
+        availableSeats: t.entry_fee === 0 ? Math.max(0, t.slots_total - (count?.occupied ?? 0)) : null,
         full: t.entry_fee === 0 && (count?.registered ?? 0) >= t.slots_total,
         cancelled: !!t.bv_cancelled_at, open: !t.bv_cancelled_at && Date.parse(t.starts_at) > now, description: t.description,
       };
@@ -31,6 +33,7 @@ export function portalMatches({ tournaments, freeCounts, matches, counts }: Publ
       return {
         id: m.id, key: 'community:' + m.id, source: 'community' as const, title: m.title, mode: m.mode, starts: m.starts_at,
         cash: 0, cost: m.bv_coin_cost, slots: m.slots, map: '', prize: null, occupied: count?.occupied ?? 0,
+        registered: count?.registered ?? 0, availableSeats: Math.max(0, m.slots - (count?.occupied ?? 0)),
         full: (count?.registered ?? 0) >= m.slots, cancelled: m.state === 'cancelled',
         open: m.state === 'open' && Date.parse(m.starts_at) > now, description: null,
       };

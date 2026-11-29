@@ -1,4 +1,12 @@
 node_modules
 .next
-.env.local
+out
+.env
 .DS_Store
+
+.openai/
+supabase/.temp/
+*.bak
+.env.*
+!.env.example
+*.tsbuildinfo

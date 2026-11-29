@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import BvAdmin from '../components/bv-admin';
 import BvCoinRequests from '../components/bv-coin-requests';
+import AdminCommand from '../living/admin-command';
 
 type T = {
   id: string;
@@ -408,6 +409,7 @@ export default function Admin() {
           </button>
         </div>
 
+        <AdminCommand />
         <BvAdmin tournaments={tournaments} onTournamentChanged={load} />
 <BvCoinRequests />
         <div

@@ -5,8 +5,9 @@ import { createPortal } from 'react-dom';
 import { QUALITY, readQuality, type RenderTier } from './quality';
 import './experience.css';
 
-export type GuidanceTarget = 'nav-profile' | 'nav-tournaments' | 'nav-updates' | 'nav-lobby' |
-  'google' | 'name' | 'uid' | 'free-match' | 'join' | 'slot' | 'seat' | 'confirm-slot' | 'balance' | 'announcement';
+export type GuidanceTarget = 'nav-home' | 'nav-leaderboard' | 'nav-profile' | 'nav-tournaments' | 'nav-updates' | 'nav-lobby' |
+  'google' | 'name' | 'uid' | 'free-match' | 'join' | 'slot' | 'seat' | 'confirm-slot' | 'balance' | 'announcement' |
+  'graphics' | 'zero-cost' | 'save-profile' | 'assistant-registration' | 'wallet' | 'identity' | 'achievements' | 'reactors' | 'hall' | 'squad' | 'calendar' | 'notifications' | 'confirmed-seat';
 
 type Point = { x: number; y: number };
 type Route = [Point, Point, Point, Point];
@@ -258,6 +259,29 @@ export function EnergyGuide({ origin, target, tier }: {
     document.querySelector('[data-verse-home]') ?? document.body);
 }
 
+
+export function StaticGuide({ target }: { target: GuidanceTarget }) {
+  useEffect(() => {
+    const root = document.querySelector('[data-verse-home]');
+    if (!root) return;
+    let current: Element | null = null;
+    function highlight() {
+      const next = root?.querySelector('[data-verse-target="' + target + '"]:not(:disabled)') ?? null;
+      if (current === next) return;
+      current?.classList.remove('verse-guided-static');
+      next?.classList.add('verse-guided-static');
+      current = next;
+    }
+    highlight();
+    const changes = new MutationObserver(highlight);
+    changes.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-verse-target', 'disabled'] });
+    return () => {
+      changes.disconnect();
+      current?.classList.remove('verse-guided-static');
+    };
+  }, [target]);
+  return null;
+}
 
 export function SlotShockwave({ pulse }: { pulse: string }) {
   const [active, setActive] = useState(false);

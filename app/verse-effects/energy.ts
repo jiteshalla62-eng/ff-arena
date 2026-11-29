@@ -5,6 +5,17 @@ const colorOutput = `
   #include <colorspace_fragment>
 `;
 
+const themeUniforms = () => ({ energyTint: { value: new THREE.Color() }, tintAmount: { value: 0 } });
+const themeColor = `
+  uniform vec3 energyTint;
+  uniform float tintAmount;
+  vec3 tintEnergy(vec3 source) {
+    float light = max(source.r,max(source.g,source.b));
+    vec3 hue = mix(light * energyTint,vec3(light),smoothstep(.6,2.9,light)*.72);
+    return mix(source,hue,tintAmount);
+  }
+`;
+
 const noise = `
   float hash3(vec3 p) {
     p = fract(p * 0.3183099 + vec3(.11,.17,.23));
@@ -43,19 +54,21 @@ const sphereVertex = `
 export function plasmaLayer(radius: number, detail: number, layer: number, detailed = false) {
   const shell = layer !== 0;
   const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, power: { value: 0 }, layer: { value: layer } },
+    uniforms: { time: { value: 0 }, power: { value: 0 }, layer: { value: layer }, gravity: { value: 0 }, ...themeUniforms() },
     transparent: true,
     depthWrite: !shell,
     blending: shell ? THREE.AdditiveBlending : THREE.NormalBlending,
     vertexShader: sphereVertex,
     fragmentShader: `
       ${noise}
+      ${themeColor}
       varying vec3 localPoint;
       varying vec3 viewNormal;
       varying vec3 viewDirection;
       uniform float time;
       uniform float power;
       uniform float layer;
+      uniform float gravity;
       void main(){
         vec3 p = normalize(localPoint);
         vec3 flow = vec3(time*.16,-time*.21,time*.13);
@@ -74,7 +87,7 @@ export function plasmaLayer(radius: number, detail: number, layer: number, detai
           float hot = smoothstep(.27,.84,facing*.77 + a*.25 + thread*.11);
           vec3 body = mix(deep*3.1,blue,clamp(b*.8+thread*.55,0.0,1.0));
           body = mix(body,ice*(1.0+.72*n),hot*.9);
-          gl_FragColor = vec4(body * power, smoothstep(.02,.24,power));
+          gl_FragColor = vec4(tintEnergy(body) * power * (1.0 - gravity * .97 * facing), smoothstep(.02,.24,power));
         } else {
           float veins = thread * smoothstep(.22,.72,a) * (.28 + n*.72);
           float dust = pow(max(.0,b),3.5) * (.42 + rim*.58);
@@ -83,7 +96,7 @@ export function plasmaLayer(radius: number, detail: number, layer: number, detai
           float alpha = (.04 + rim*.42 + veins*.49 + dust*.22) * power;
           if(layer>1.5) alpha *= .33;
           ${detailed ? 'if (layer > 2.75) alpha *= n * .48;' : ''}
-          gl_FragColor = vec4(body, alpha);
+          gl_FragColor = vec4(tintEnergy(body), alpha);
         }
         ${colorOutput}
       }
@@ -96,7 +109,7 @@ export function plasmaLayer(radius: number, detail: number, layer: number, detai
 
 export function radiantSheet(size: number, type: number) {
   const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, energy: { value: 0 }, type: { value: type } },
+    uniforms: { time: { value: 0 }, energy: { value: 0 }, type: { value: type }, ...themeUniforms() },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -104,6 +117,7 @@ export function radiantSheet(size: number, type: number) {
     vertexShader: `varying vec2 p; void main(){p=uv*2.0-1.0; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
     fragmentShader: `
       ${noise}
+      ${themeColor}
       varying vec2 p;
       uniform float time;
       uniform float energy;
@@ -132,7 +146,7 @@ export function radiantSheet(size: number, type: number) {
           alpha = exp(-abs(r-.72)*30.0) * (.38+field*.6) * (1.0-smoothstep(.86,.98,r));
           color = mix(blue,cyan,field*.85);
         }
-        gl_FragColor = vec4(color,alpha*energy);
+        gl_FragColor = vec4(tintEnergy(color),alpha*energy);
         ${colorOutput}
       }
     `,
@@ -162,7 +176,7 @@ export function energyParticles(count: number, tunnel = false) {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('seed', new THREE.BufferAttribute(parameters, 3));
   const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, gather: { value: 0 }, power: { value: 0 }, pixel: { value: 1 }, tunnel: { value: Number(tunnel) } },
+    uniforms: { time: { value: 0 }, gather: { value: 0 }, power: { value: 0 }, pixel: { value: 1 }, tunnel: { value: Number(tunnel) }, ...themeUniforms() },
     depthWrite: false,
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -198,12 +212,13 @@ export function energyParticles(count: number, tunnel = false) {
       }
     `,
     fragmentShader: `
+      ${themeColor}
       varying float light;
       varying float heat;
       void main(){
         float r=length(gl_PointCoord-.5)*2.0;
         float soft=exp(-r*r*5.4)*(1.0-smoothstep(.67,1.0,r));
-        gl_FragColor=vec4(mix(vec3(.015,.28,1.3),vec3(.51,1.39,2.5),pow(heat,2.7)),soft*light);
+        gl_FragColor=vec4(tintEnergy(mix(vec3(.015,.28,1.3),vec3(.51,1.39,2.5),pow(heat,2.7))),soft*light);
         ${colorOutput}
       }
     `,
@@ -241,11 +256,14 @@ export function lightningField(count: number, tunnel = false) {
   const start = new THREE.Vector3(), end = new THREE.Vector3(), now = new THREE.Vector3(), last = new THREE.Vector3();
   const branchStart = new THREE.Vector3(), branchEnd = new THREE.Vector3(), axis = new THREE.Vector3(0, 1, .2).normalize();
 
-  function update(time: number, strength: number, cameraZ = 0) {
+  function update(time: number, strength: number, cameraZ = 0, tint?: THREE.Color, mix = 0) {
     lines.visible = strength > .015;
     if (!lines.visible) return;
     material.opacity = strength;
     let cursor = 0;
+    const red = .16 + ((tint?.r ?? 0) * 1.45 - .16) * mix;
+    const green = .73 + ((tint?.g ?? 0) * 1.45 - .73) * mix;
+    const blue = 1.62 + ((tint?.b ?? 0) * 1.45 - 1.62) * mix;
     function segment(a: THREE.Vector3, b: THREE.Vector3, glow: number) {
       coordinates[cursor] = a.x;
       coordinates[cursor + 1] = a.y;
@@ -253,12 +271,12 @@ export function lightningField(count: number, tunnel = false) {
       coordinates[cursor + 3] = b.x;
       coordinates[cursor + 4] = b.y;
       coordinates[cursor + 5] = b.z;
-      colors[cursor] = glow * .16;
-      colors[cursor + 1] = glow * .73;
-      colors[cursor + 2] = glow * 1.62;
-      colors[cursor + 3] = glow * .18;
-      colors[cursor + 4] = glow * .82;
-      colors[cursor + 5] = glow * 1.75;
+      colors[cursor] = glow * red;
+      colors[cursor + 1] = glow * green;
+      colors[cursor + 2] = glow * blue;
+      colors[cursor + 3] = glow * (red + .02);
+      colors[cursor + 4] = glow * (green + .09);
+      colors[cursor + 5] = glow * (blue + .13);
       cursor += 6;
     }
     function trace(a: THREE.Vector3, b: THREE.Vector3, steps: number, seed: number, thickness: number, glow: number, anchor = false) {
